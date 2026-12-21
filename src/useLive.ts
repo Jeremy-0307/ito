@@ -1,39 +1,59 @@
 import { useCallback, useEffect, useState } from 'react'
-import { collect, type LiveState } from './live'
-
-// The ordinary development and library servers never have access to Chrome tabs.
-export const liveBuild = import.meta.env.MODE === 'live'
-const inExtension = liveBuild && location.protocol === 'chrome-extension:'
+import type { LiveState } from './live'
+import { personal, scanLocal } from './personal'
+import { parseSnapshot } from './snapshot'
 
 export function useLive(inbox: boolean) {
   const [state, setState] = useState<LiveState>()
+  const [snapshot, setSnapshot] = useState<ReturnType<typeof parseSnapshot>>()
+  const [offline, setOffline] = useState(false)
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision((n) => n + 1), [])
   useEffect(() => {
-    if (!inExtension) return
+    if (!personal) return
     let active = true
     let generation = 0
     let timeout: number
     async function sync() {
       const ticket = ++generation
-      clearTimeout(timeout)
+      window.clearTimeout(timeout)
       if (document.hidden) {
         if (inbox) setState(undefined)
         return
       }
-      const next = await collect(inbox)
-      if (!active || ticket !== generation) return
+      let next: LiveState | undefined
+      try {
+        next = await scanLocal(inbox)
+      } catch {
+        // Keep imports usable without a connector.
+      }
+      if (!active || ticket !== generation || document.hidden) return
+      setOffline(!next)
       setState(next)
+      if (next) setSnapshot(undefined)
       timeout = window.setTimeout(sync, inbox ? 5000 : 15000)
     }
     void sync()
+    window.addEventListener('focus', sync)
     document.addEventListener('visibilitychange', sync)
     return () => {
       active = false
-      clearTimeout(timeout)
+      window.clearTimeout(timeout)
+      window.removeEventListener('focus', sync)
       document.removeEventListener('visibilitychange', sync)
     }
   }, [inbox, revision])
   const current = state && !!state.sources.whatsapp === inbox ? state : undefined
-  return liveBuild ? { state: current, refresh, inExtension } : undefined
+  const backup = inbox ? snapshot?.inbox : snapshot?.feed
+  return personal
+    ? {
+        state: current ?? backup,
+        refresh,
+        personal,
+        offline,
+        snapshot: !!backup,
+        load: (text: string) => setSnapshot(parseSnapshot(text)),
+        clear: () => setSnapshot(undefined),
+      }
+    : undefined
 }

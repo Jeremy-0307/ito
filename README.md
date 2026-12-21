@@ -1,6 +1,6 @@
 # Ito
 
-Ito is a local web app for browsing saved posts, YouTube Watch Later links and conversation archives in one place. It runs in a browser on your computer. No extension or desktop installation is required.
+Ito is a local web app for mixing Instagram and X posts with YouTube Watch Later and your saved links. WhatsApp has a separate inbox. It runs in a browser on your computer. The saved library runs on its own. Automatic updates from signed-in Chrome tabs use the optional Ito Connector.
 
 ## Open Ito on localhost
 
@@ -13,7 +13,19 @@ npm start
 
 Open [Ito](http://127.0.0.1:4197/#feed) in your usual browser. Use the same address and browser profile each time to keep access to your imports and preferences. A new browser profile starts empty.
 
-The Instagram, X, YouTube and WhatsApp icons open the original sites for current content. Ito’s local feed and conversation viewer use saved items. Signing in on another tab does not sync that account into Ito.
+## Using your regular Chrome window
+
+[Set up Ito Connector](docs/tab-reader.md) for automatic updates. The app stays on localhost. Keep the source tabs in the same regular window as Ito. Select Instagram, X or Watch Later in Ito to bring up a source. Use the chat icon for WhatsApp. Source tabs use your current sessions.
+
+While the feed is active, Ito checks loaded posts every 15 seconds. The active inbox checks chat previews every five seconds. Returning to Ito or selecting refresh checks immediately. The connector reads what the service has already loaded. It does not fetch new posts for you. Balance includes sources with available items.
+
+Live posts mix with saved items without replacing imports. Matching video URLs appear once, and existing channel metadata stays intact. A bookmark keeps a copy without its temporary media URL. WhatsApp previews stay separate from saved conversation archives.
+
+### Snapshots
+
+Without the connector, Settings → Load tab snapshot accepts a one-time JSON copy of visible items. Each source key (`instagram`, `x`, `youtube`, `whatsapp`) contains an array. Post rows have `source`, `url`, `title` and optional `author` and `image`. Chat rows have `name`, `preview`, `time` and `unread`. Paste only a trusted snapshot on your own machine.
+
+Snapshot shows the local import time. The copy stays in the current tab until you discard it, reload or close the tab, or the live connector takes over. It does not follow changes on the source pages. Displayed images may expire.
 
 ## Keep development separate
 
@@ -39,21 +51,18 @@ Each port has its own browser storage. The personal server takes a snapshot of t
 
 The importer accepts up to 50 MB per file. Tags are JSON arrays. Descriptions are limited to the first 360 characters. Rows without a recognized link, video or channel are skipped. Links are deduplicated by URL. Channel identity comes from the ID. Videos without a channel remain searchable. Dates on entries refer to publication.
 
-## What stays local
+## Library storage
 
 Imports go into IndexedDB, with preferences, bookmarks and opened-link history in local storage. Browser data is unencrypted application storage. Anyone using that browser profile can access it. Keep original exports outside the checkout. Clearing browser data or using Settings → Clear local data removes your local copy. Keep your original files as a backup.
 
-Thumbnail loading starts off. Enabling it requests video images from YouTube as items approach the viewport. Opening an original visits the source site. The web app has no hosted database, background account sync or outbound messaging.
+Thumbnail loading starts off. Enabling it requests video images from YouTube as items approach the viewport. Opening an original visits the source site. The web app has no hosted database. Closing the preview stops its polling.
 
 ## Checks
 
 ```sh
 npm test
-npm run build
+npm run test:personal
+npm run test:live
 ```
 
-The library tests cover source weighting, filters, ordering, duplicate links, missing channel IDs, URL validation and multiline chat parsing. Balance influences order. The first two entries favor different recent sources, and no source takes more than two consecutive slots while alternatives remain. This limits extreme weights. Entries from other eligible sources remain accessible as you scroll.
-
-## Earlier experiment
-
-The [tab reader experiment](docs/tab-reader.md) uses a separate build and storage. The localhost app works independently of it.
+The localhost tests run with isolated data and simulated service pages. They check the server boundary, mixed feeds, refresh, disconnect, and inbox privacy. A real account sign-in is a separate manual check. The library tests cover source weighting, filters, ordering, duplicate links, missing channel IDs, URL validation and multiline chat parsing. Balance influences order. The first two entries favor different recent sources, and no source takes more than two consecutive slots while alternatives remain. This limits extreme weights. Entries from other eligible sources remain accessible as you scroll.

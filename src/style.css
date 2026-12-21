@@ -905,3 +905,49 @@ nav a.word {
 .panel .balance + .live-panel {
   margin-top: 12px;
 }
+.live-panel .source-row {
+  border-bottom: 1px solid var(--rule);
+  width: 100%;
+  min-width: 0;
+}
+.live-panel .source-row:disabled {
+  cursor: wait;
+}
+.live-panel .source-closed,
+
+
+.live-panel .source-ready {
+  color: var(--accent);
+}
+.live-panel .check-time {
+  margin-bottom: 2px;
+}
+.live-panel [role='alert'] {
+  color: var(--danger);
+}
+.live-panel + .summary,
+.live-panel .quiet,
+.archives {
+  margin-top: 20px;
+}
+.live-inbox .live-panel > small,
+.welcome .live-panel > small,
+.panel .live-panel > small {
+  max-width: none;
+}
+.live-inbox .archives {
+  gap: 24px;
+}
+.saved-picks {
+  margin-top: 24px;
+  border-top: 1px solid var(--rule);
+  padding-top: 18px;
+}
+.panel textarea {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px;
+  background: var(--rail);
+  color: var(--body);
+  resize: vertical;
+}

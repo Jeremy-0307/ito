@@ -1,12 +1,15 @@
 // Exercise the actual compiled React application and the functions Chrome will
 // serialize, without opening any accounts or requesting any media.
+import 'fake-indexeddb/auto'
+import { createHash } from 'node:crypto'
+import { connectorId } from '../src/connectorId.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setTimeout as pause } from 'node:timers/promises'
 import { Script } from 'node:vm'
 import { Window } from 'happy-dom'
 
-const bundle = readFileSync('dist-live/index.html', 'utf8').match(/src="([^"]+\.js)"/)[1]
+const bundle = readFileSync('dist/index.html', 'utf8').match(/src="([^"]+\.js)"/)[1]
 const sessions = []
 function page(url, html) {
   const win = new Window({
@@ -17,7 +20,7 @@ function page(url, html) {
   win.document.body.innerHTML = html
   return win
 }
-const app = page('chrome-extension://local/index.html', '<div id="root"></div>')
+const app = page('http://127.0.0.1:4197/#feed', '<div id="root"></div>')
 const { document } = app
 const source = [
   page(
@@ -41,7 +44,7 @@ const wa = source[3]
 wa.HTMLElement.prototype.getBoundingClientRect = () => new wa.DOMRect(0, 0, 100, 10)
 wa.HTMLElement.prototype.checkVisibility = () => true
 const calls = []
-const tabs = source.map((win, id) => ({ url: win.location.href, id }))
+const tabs = source.map((win, id) => ({ url: win.location.href, id, windowId: 11 }))
 const api = {
   tabs: { query: async ({ url }) => tabs.filter((t) => t.url.startsWith(url.slice(0, -1))) },
   scripting: {
@@ -77,7 +80,63 @@ for (const name of [
 ]) {
   Object.defineProperty(globalThis, name, { configurable: true, value: app[name] })
 }
-globalThis.chrome = api
+const manifest = JSON.parse(readFileSync('dist-live/manifest.json', 'utf8'))
+const keyHash = createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex')
+const expected = Array.from(keyHash.slice(0, 32), (digit) =>
+  String.fromCharCode(97 + parseInt(digit, 16)),
+).join('')
+assert.equal(connectorId, expected)
+let external
+api.action = { onClicked: { addListener() {} } }
+api.runtime = {
+  onMessageExternal: {
+    addListener(handler) {
+      external = handler
+    },
+  },
+}
+const code = readFileSync('dist-live/' + manifest.background.service_worker, 'utf8')
+new Script(code).runInNewContext({ chrome: api, URL, URLSearchParams })
+const sender = () => ({
+  tab: { windowId: 11, active: true, incognito: false },
+  origin: app.location.origin,
+  url: app.location.href,
+  frameId: 0,
+})
+for (const patch of [
+  { url: 'http://127.0.0.1:5173/' },
+  { origin: 'http://example.org' },
+  { frameId: 1 },
+  { tab: { windowId: 11, active: true, incognito: true } },
+  { tab: { windowId: 11, active: false } },
+]) {
+  const answer = await new Promise((resolve) =>
+    external({ action: 'read', inbox: false }, { ...sender(), ...patch }, resolve),
+  )
+  assert.equal(answer.ok, false)
+}
+assert.equal(
+  (await new Promise((resolve) => external({ action: 'read', inbox: true }, sender(), resolve))).ok,
+  false,
+)
+assert.equal(calls.length, 0)
+const other = await new Promise((resolve) =>
+  external(
+    { action: 'read', inbox: false },
+    { ...sender(), tab: { windowId: 9, active: true } },
+    resolve,
+  ),
+)
+assert.equal(other.value.library.entries.length, 0)
+assert.equal(calls.length, 0)
+globalThis.chrome = {
+  runtime: {
+    sendMessage(id, data, respond) {
+      assert.equal(id, connectorId)
+      external(data, sender(), (reply) => respond(structuredClone(reply)))
+    },
+  },
+}
 // Ensure the React scheduler uses the test process event loop instead of a long-lived port.
 globalThis.MessageChannel = undefined
 globalThis.clearTimeout = app.clearTimeout.bind(app)
@@ -89,7 +148,7 @@ async function wait(check, detail) {
   assert.fail(detail + ' ' + document.body.innerText)
 }
 try {
-  await import('../dist-live/' + bundle)
+  await import('../dist/' + bundle)
   await wait(() => document.querySelectorAll('article').length === 3, 'render three sites')
   assert.deepEqual(calls, [0, 1, 2])
   assert.deepEqual(
@@ -103,7 +162,6 @@ try {
   document.querySelector('button[aria-label="Bookmark"]').click()
   await wait(() => app.localStorage.getItem('ito.prefs.v1')?.includes('Caption'), 'save bookmark')
   app.location.hash = '#messages'
-  app.dispatchEvent(new app.HashChangeEvent('hashchange'))
   await wait(
     () => document.querySelector('.live-inbox .contact')?.textContent.includes('Private'),
     'show chat',
@@ -112,13 +170,14 @@ try {
   assert.equal(document.querySelector('article'), null)
   assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('Private'), false)
   app.location.hash = '#saved'
-  app.dispatchEvent(new app.HashChangeEvent('hashchange'))
   await wait(
     () => document.querySelector('article')?.textContent.includes('Caption'),
     'load saved post',
   )
   assert.equal(document.body.innerText.includes('Private'), false)
-  console.log('Compiled extension passed isolated feed, update, bookmark and inbox checks.')
+  console.log(
+    'Compiled connector and localhost UI passed isolated feed, update, bookmark and inbox checks.',
+  )
 } finally {
   Object.defineProperty(document, 'hidden', { value: true })
   document.dispatchEvent(new app.Event('visibilitychange'))

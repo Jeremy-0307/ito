@@ -11,11 +11,12 @@ import {
   type Preferences,
 } from './state'
 import { empty, type Library } from './data'
+import { combinedLibrary } from './combined'
 import { Feed } from './Feed'
 import { Sheets } from './Sheets'
 import { Directory } from './Directory'
 import { LiveInbox } from './LivePanel'
-import { useLive, liveBuild } from './useLive'
+import { useLive } from './useLive'
 import { Action } from './ui'
 import './style.css'
 
@@ -31,7 +32,6 @@ function getPrefs(): Preferences {
   try {
     return {
       ...initial,
-      thumbnails: liveBuild,
       ...JSON.parse(localStorage.getItem(prefsKey) || '{}'),
     }
   } catch {
@@ -42,18 +42,16 @@ function Router() {
   const [route, navigate] = useState(location.hash)
   const [stored, setLibrary] = useState<Library>(empty)
   const [prefs, setPrefs] = useState(getPrefs)
-  const [ready, markReady] = useState(liveBuild)
+  const [ready, markReady] = useState(false)
   const [sheet, open] = useState<Sheet | null>(null)
   const [toast, notify] = useState('')
   useEffect(() => {
-    if (liveBuild) document.title = 'Ito Live'
-    else
-      readLibrary()
-        .then((data) => {
-          setLibrary(data)
-          markReady(true)
-        })
-        .catch(() => notify('Browser storage unavailable. Allow site data and reload.'))
+    readLibrary()
+      .then((data) => {
+        setLibrary(data)
+        markReady(true)
+      })
+      .catch(() => notify('Browser storage unavailable. Allow site data and reload.'))
     const onHash = () => {
       open(null)
       navigate(location.hash)
@@ -76,8 +74,10 @@ function Router() {
   }, [prefs])
   const [path, id] = route.slice(1).split('/')
   const page = pages.find(([name]) => name === path)?.[0] || 'feed'
-  const live = useLive(page === 'messages')
-  const library = live ? (live.state?.library ?? empty) : stored
+  const inbox = page === 'messages' && id !== 'archive'
+  const live = useLive(inbox)
+  const fresh = live?.state?.library
+  const library = useMemo(() => combinedLibrary(stored, fresh), [stored, fresh])
   let selected = ''
   try {
     selected = decodeURIComponent(id || '')
@@ -95,7 +95,6 @@ function Router() {
     )
   }, [library])
   async function commit(data: Library) {
-    if (liveBuild) return
     await writeLibrary(data)
     setLibrary(data)
   }
@@ -103,7 +102,9 @@ function Router() {
     setPrefs((previous) => ({ ...previous, ...patch }))
   }
   return (
-    <App.Provider value={{ live, library, channels, people, prefs, update, open, notify, commit }}>
+    <App.Provider
+      value={{ live, library, stored, channels, people, prefs, update, open, notify, commit }}
+    >
       <div className="shell">
         <nav aria-label="Ito">
           <a className="word" href="#feed">
@@ -121,21 +122,24 @@ function Router() {
             </a>
           ))}
           <div className="grow" />
-          {!live && (
-            <Action label="New link" onClick={() => open('link')}>
-              <Plus />
-            </Action>
-          )}
+          <Action label="New link" onClick={() => open('link')}>
+            <Plus />
+          </Action>
           <Action label="Settings" onClick={() => open('settings')}>
             <Settings />
           </Action>
         </nav>
         <main key={page}>
           {ready &&
-            (live && page === 'messages' ? (
+            (live && inbox ? (
               <LiveInbox />
             ) : page === 'people' || page === 'messages' ? (
-              <Directory messages={page === 'messages'} selected={selected} />
+              <Directory
+                messages={page === 'messages'}
+                selected={
+                  page === 'messages' && id === 'archive' ? route.split('/')[2] || '' : selected
+                }
+              />
             ) : (
               <Feed page={page} />
             ))}

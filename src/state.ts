@@ -26,11 +26,13 @@ const store = createStore('ito-local-v1', 'library')
 export const readLibrary = async () => (await get<Library>('content', store)) || empty
 export const writeLibrary = (library: Library) => set('content', library, store)
 
-export type Sheet = 'settings' | 'import' | 'link' | 'filter' | 'balance' | 'clear' | 'chat' | Entry
+export type Sheet =
+  'settings' | 'import' | 'link' | 'filter' | 'balance' | 'snapshot' | 'clear' | 'chat' | Entry
 export type Person = { id: string; name: string; items: Entry[] }
 type AppContext = {
   live?: ReturnType<typeof useLive>
   library: Library
+  stored: Library
   prefs: Preferences
   people: Person[]
   channels: Map<string, string>

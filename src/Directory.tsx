@@ -12,7 +12,7 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
   const [limit, setLimit] = useState(50)
   const [filter, setFilter] = useState('')
   const [history, setHistory] = useState(80)
-  const section = messages ? 'messages' : 'people'
+  const section = messages ? (live?.personal ? 'messages/archive' : 'messages') : 'people'
   const chats = library.chats
   const directory = messages
     ? chats.map((c, index) => ({
@@ -31,7 +31,7 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
   const current = rows.find((c) => c.id === selected) || rows[0]
   const person = messages ? undefined : people.find((c) => c.id === current?.id)
   const chat = messages ? chats[Number(current?.id)] : undefined
-  if (live && !directory.length) return <LiveEmpty />
+  if (live && !messages && !directory.length) return <LiveEmpty />
   if (!directory.length)
     return messages ? (
       <div className="welcome">
@@ -66,14 +66,17 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
               setLimit(50)
             }}
           />
-          {!live && (
-            <Action
-              label={messages ? 'Import conversation' : 'Import library'}
-              onClick={() => open(messages ? 'chat' : 'import')}
-            >
-              <Import />
-            </Action>
+          {messages && live?.personal && (
+            <a className="quiet" href="#messages">
+              Live
+            </a>
           )}
+          <Action
+            label={messages ? 'Import conversation' : 'Import library'}
+            onClick={() => open(messages ? 'chat' : 'import')}
+          >
+            <Import />
+          </Action>
         </div>
         {rows.slice(0, limit).map((row) => (
           <a

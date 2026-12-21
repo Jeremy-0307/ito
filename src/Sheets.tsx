@@ -7,7 +7,7 @@ import { empty, link, merge, parseChat, parseLibrary, type Entry } from './data'
 import { type Sheet, initial, useApp } from './state'
 
 function Importer({ chat }: { chat: boolean }) {
-  const { open, commit, library, notify } = useApp()
+  const { open, commit, stored: library, notify, live } = useApp()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   async function read(files: File[]) {
@@ -31,7 +31,7 @@ function Importer({ chat }: { chat: boolean }) {
               ' channels',
       )
       open(null)
-      location.hash = chat ? 'messages/0' : 'feed'
+      location.hash = chat ? (live?.personal ? 'messages/archive/0' : 'messages/0') : 'feed'
     } catch (e) {
       setError(
         e instanceof Error && !(e instanceof SyntaxError)
@@ -78,7 +78,7 @@ function Importer({ chat }: { chat: boolean }) {
 }
 
 function NewLink() {
-  const { library, commit, open, notify } = useApp()
+  const { stored: library, commit, open, notify } = useApp()
   const [error, setError] = useState('')
   return (
     <form
@@ -147,6 +147,43 @@ function Details({ item }: { item: Entry }) {
   )
 }
 
+function Snapshot() {
+  const { live, open } = useApp()
+  const [error, report] = useState(false)
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        try {
+          live?.load(String(new FormData(event.currentTarget).get('data')))
+          event.currentTarget.reset()
+          open(null)
+          location.hash = 'feed'
+        } catch {
+          report(true)
+        }
+      }}
+    >
+      <h2>Load tab snapshot</h2>
+      <p>Paste a JSON snapshot of your open sources. It stays in this tab until you reload.</p>
+      <textarea
+        aria-label="Tab snapshot"
+        name="data"
+        spellCheck={false}
+        autoComplete="off"
+        rows={4}
+        autoFocus
+        required
+        maxLength={2000000}
+      />
+      {error && (
+        <small role="alert">Check that the snapshot contains posts or chat previews.</small>
+      )}
+      <button className="primary">Show snapshot</button>
+    </form>
+  )
+}
+
 export function Sheets({ sheet }: { sheet: Sheet }) {
   const { live, prefs, update, open, commit, notify } = useApp()
   const ref = useRef<HTMLDialogElement>(null)
@@ -188,35 +225,28 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
             <small>
               Loading thumbnails shares displayed video IDs with YouTube’s image servers.
             </small>
-            {live ? (
-              <LiveSources inbox={!!live.state?.sources.whatsapp} />
-            ) : (
-              <>
-                <Shortcuts />
-                <button className="pick" onClick={() => open('import')}>
-                  Import library
-                </button>
-                <button className="pick" onClick={() => open('chat')}>
-                  Import conversation
-                </button>
-              </>
-            )}
+            {live ? <LiveSources inbox={!!live.state?.sources.whatsapp} settings /> : <Shortcuts />}
+            <button className="pick" onClick={() => open('import')}>
+              Import library
+            </button>
+            <button className="pick" onClick={() => open('chat')}>
+              Import conversation
+            </button>
             <button className="quiet danger" onClick={() => open('clear')}>
               Clear local data
             </button>
             <small>
-              {live
-                ? 'Ito Live · 0.2 beta · Chat previews stay in memory'
-                : 'Ito · 0.2 beta · Stored only in this browser'}
+              {live ? 'Ito · Chat previews stay in memory' : 'Ito · Stored only in this browser'}
             </small>
           </>
         )}
+        {sheet === 'snapshot' && <Snapshot />}
         {sheet === 'clear' && (
           <>
             <h2>Clear local data?</h2>
             <p>
-              {live
-                ? 'Remove bookmarks, opened links and preferences from Ito Live? Your accounts stay signed in.'
+              {live?.personal
+                ? 'Remove all imports, bookmarks and preferences from Ito? Your source tabs stay signed in.'
                 : 'This removes all imports, bookmarks, and preferences from this browser. Original files stay unchanged.'}
             </p>
             <div className="row">
@@ -228,6 +258,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
                 onClick={async () => {
                   try {
                     await commit(empty)
+                    live?.clear()
                     update(initial)
                     open(null)
                     location.hash = 'feed'

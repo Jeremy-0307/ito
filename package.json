@@ -13,8 +13,9 @@
     "test": "node --test tests/*.test.ts",
     "personal": "node scripts/personal.mjs",
     "build:live": "tsc --noEmit && vite build --mode live",
-    "test:live": "npm run build:live && node tests/live-build.mjs",
-    "start": "npm run build && npm run personal"
+    "test:live": "npm run build && npm run build:live && node tests/live-build.mjs",
+    "start": "npm run build && npm run personal",
+    "test:personal": "npm run build && node tests/personal-build.mjs"
   },
   "dependencies": {
     "idb-keyval": "^6.3.0",
@@ -31,6 +32,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"

@@ -23,6 +23,7 @@ import {
 } from './balance'
 import { names, normalized, clock, type Entry } from './data'
 import { useApp, toggle } from './state'
+import { bookmarked } from './combined'
 import { LiveEmpty, LiveSources, Shortcuts } from './LivePanel'
 import { Action, Avatar, Brand, Find, Photo } from './ui'
 
@@ -168,7 +169,7 @@ export function Empty({ children }: { children: string }) {
 }
 
 export function EntryActions({ item }: { item: Entry }) {
-  const { prefs, update, notify, live } = useApp()
+  const { prefs, update, notify, live, stored } = useApp()
   const saved = prefs.saved.includes(item.url)
   return (
     <>
@@ -193,7 +194,8 @@ export function EntryActions({ item }: { item: Entry }) {
           if (live) {
             // Keep bookmarks only by explicit request. Drop temporary image URLs.
             const kept = (prefs.kept || []).filter((e) => e.url !== item.url)
-            if (!saved) kept.unshift({ ...item, image: undefined })
+            if (!saved && !stored.entries.some((entry) => entry.url === item.url))
+              kept.unshift({ ...item, image: undefined })
             update({ saved: savedUrls, kept })
           } else update({ saved: savedUrls })
           notify(saved ? 'Bookmark removed' : 'Bookmarked')
@@ -353,14 +355,12 @@ function Picks({ recent }: { recent: Entry[] }) {
 }
 
 export function Feed({ page }: { page: string }) {
-  const { prefs, library, channels, open, update, live } = useApp()
+  const { prefs, library, stored, channels, open, update, live } = useApp()
   const [q, change] = useState('')
   const [unopened, showUnopened] = useState(false)
   const recent = useMemo(() => {
-    if (live) return prefs.kept || []
-    const index = new Map(library.entries.map((e) => [e.url, e]))
-    return prefs.saved.flatMap((url) => index.get(url) ?? [])
-  }, [prefs.saved, library.entries, live, prefs.kept])
+    return bookmarked(prefs.saved, prefs.kept, library)
+  }, [prefs.saved, library, prefs.kept])
   const home = page === 'feed'
   const list = useMemo(() => {
     if (home) return mixPosts(library.entries, prefs.weights, prefs.enabled)
@@ -450,21 +450,22 @@ export function Feed({ page }: { page: string }) {
       <aside className="inspector">
         {home && <Balance />}
         <section>
-          {live ? (
-            <LiveSources />
-          ) : (
-            <>
-              {page !== 'saved' && <Picks recent={recent} />}
-              <div className="summary">
-                {library.entries.length.toLocaleString()} links · {channels.size.toLocaleString()}{' '}
-                channels
-              </div>
-              <button className="quiet" onClick={() => open('import')}>
-                <Import size={15} />
-                Import library
-              </button>
-              <Shortcuts />
-            </>
+          {live && <LiveSources />}
+
+          {!live && page !== 'saved' && <Picks recent={recent} />}
+          <div className="summary">
+            {stored.entries.length.toLocaleString()} links ·{' '}
+            {stored.channels.length.toLocaleString()} channels
+          </div>
+          <button className="quiet" onClick={() => open('import')}>
+            <Import size={15} />
+            Import library
+          </button>
+          {!live && <Shortcuts />}
+          {live && page !== 'saved' && library.entries.length > 0 && (
+            <div className="saved-picks">
+              <Picks recent={recent} />
+            </div>
           )}
         </section>
       </aside>

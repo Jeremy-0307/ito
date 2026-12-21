@@ -1,29 +1,29 @@
-# Tab reader experiment
+# Ito Connector
 
-This separate Chrome prototype reads visible content on signed-in tabs. To use the main Ito web app instead, follow the [localhost instructions](../README.md).
+The optional connector lets the [localhost web app](../README.md) refresh from normal Chrome tabs in the same window. It has no separate reader interface.
 
-## Run the experiment
+## Setup
 
-Use Node.js 24 and npm.
+1. From the project directory, run `npm run build:live`. This creates `dist-live` with the manifest and a service worker. Keep this folder in a stable location.
+2. In the Chrome profile you already use, open `chrome://extensions`, enable Developer mode and select Load unpacked. Select the folder from step 1. Review [Chrome’s unpacked extension instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked).
+3. Start Ito with `npm start` and open [the feed](http://127.0.0.1:4197/#feed). Reload existing Ito tabs once after installing or updating the connector. If you want to keep an existing snapshot while testing, open the feed in a new tab instead.
+4. In the same regular window, keep the sources you want open. Select a service in Ito to find its tab or open it. Sign in directly on the service if necessary. For WhatsApp, use the chat icon, then WhatsApp Web.
 
-```sh
-npm ci
-npm run test:live
-```
+| Source | Page that Ito reads |
+| --- | --- |
+| Instagram | [Home](https://www.instagram.com/) |
+| X | [Home](https://x.com/home) |
+| YouTube | [Watch Later](https://www.youtube.com/playlist?list=WL) |
+| WhatsApp | [Visible chat list](https://web.whatsapp.com/) |
 
-1. Open Chrome’s extensions page at `chrome://extensions`. Enable Developer mode, click Load unpacked and select the generated `dist-live` directory. See [Chrome’s setup instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked).
-2. Open [Instagram](https://www.instagram.com/), [X](https://x.com/home), [Watch Later](https://www.youtube.com/playlist?list=WL) and [WhatsApp Web](https://web.whatsapp.com/) in the same Chrome profile. Sign in on the original sites if needed.
-3. Select Ito Live in the extensions menu. The side panel shows the number of posts available from each tab. Use Balance to filter or adjust the mix. The chat icon opens the inbox.
-4. Keep the source tabs open. Visit or scroll them to load new content. To keep a personal test version stable while developing, load a separate copy of the entire `dist-live` folder. To update that copy, rebuild, replace it and reload the extension in Chrome.
+The connector selects the most recently accessed eligible tab per source. A video watch page, an individual post or an Instagram inbox does not qualify. The reader never scrolls, reloads or automatically focuses source pages. Visit a source to load more. If a page layout changes, the reader may return no results.
 
-### How live reading works
+## Privacy and scope
 
-While Ito is visible, it checks the most recently used matching tab per service. It reads up to 50 distinct loaded posts per source every 15 seconds. It does not reload or scroll those tabs. Changes to a site’s layout, sleeping tabs or sign-in prompts can interrupt reading. If a source is empty, select it to check its tab.
+The extension requests scripting access and host permissions for the four listed sites. The service worker accepts messages only from the active, top-level Ito page at `http://127.0.0.1:4197/` in a regular Chrome window. Use this port only for the trusted Ito build. Chrome's manifest match pattern covers the loopback host. The worker also checks the exact port, page and requested action. It does not grant access to development on port 5173.
 
-The inbox checks visible WhatsApp Web chat names, times, unread indicators and short first-line previews every five seconds. Choosing a row asks WhatsApp Web to open the matching chat, which can mark it read. If the name is ambiguous, choose the chat in WhatsApp. Read full conversations and send replies there. Ito never sends messages.
+Feed requests read up to 50 loaded posts per source. Inbox requests read visible names, timestamps, unread state and short first-line previews. Clicking a conversation asks WhatsApp Web to open the matching visible chat, which can mark it read. If the name matches several rows, choose the conversation in WhatsApp. Replies happen there. Ito cannot send messages.
 
-### Access and storage
+The connector sends results directly to the Ito tab using browser messaging. It does not copy account cookies or passwords, or store posts and previews. Data shown in Ito is available to that local page. Explicit bookmarks and opened links can persist in the browser. Displayed images are requested from the services' media servers.
 
-- The extension asks for the scripting permission and host access to the four domains in [its manifest](../extension/manifest.json). Chrome grants access at the site level. Ito limits its readers to the two home timelines, Watch Later and the WhatsApp Web chat list. The launcher opens Ito. No background process collects posts.
-- It uses the page elements the sites render. No passwords, cookies or API tokens are collected. The extension has no analytics or hosted database. Displaying images requests media from the source image servers. You can turn off YouTube thumbnails in Settings.
-- Feed results and chat previews stay in memory. Only your preferences, explicitly bookmarked posts and links you open are saved in the extension’s local storage. Anyone with access to that browser profile can view saved data. Clear local data in Settings to remove it. Removing the extension revokes its site access.
+Close a source tab to stop sharing its loaded items or disable Ito Connector in Chrome to stop all access. For updates, rebuild the same folder and select Reload on its extension card. Keep the manifest public key and web client ID in sync.

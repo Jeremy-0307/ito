@@ -27,17 +27,27 @@ export type LiveState = {
 export function matches(site: Platform, input: string) {
   if (!URL.canParse(input)) return false
   const page = new URL(input)
-  if (page.origin !== new URL(addresses[site]).origin) return false
+  if (page.username || page.password || page.origin !== new URL(addresses[site]).origin)
+    return false
   if (site === 'youtube')
     return page.pathname === '/playlist' && page.searchParams.get('list') === 'WL'
   if (site === 'x') return page.pathname === '/' || page.pathname === '/home'
   return page.pathname === '/'
 }
 
-async function findTab(site: Platform) {
-  const tabs = await chrome.tabs.query({ url: new URL(addresses[site]).origin + '/*' })
+async function findTab(site: Platform, windowId?: number) {
+  const tabs = await chrome.tabs.query({
+    url: new URL(addresses[site]).origin + '/*',
+    ...(windowId !== undefined ? { windowId } : {}),
+  })
   return tabs
-    .filter((t) => t.url && !t.incognito && matches(site, t.url))
+    .filter(
+      (t) =>
+        (windowId === undefined || t.windowId === windowId) &&
+        t.url &&
+        !t.incognito &&
+        matches(site, t.url),
+    )
     .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0]
 }
 
@@ -46,13 +56,26 @@ async function focus(tab: chrome.tabs.Tab) {
   await chrome.windows.update(tab.windowId, { focused: true })
 }
 
-export async function openSource(site: Platform, chat?: { name: string; tab: number }) {
+export async function openSource(
+  site: Platform,
+  chat?: { name: string; tab: number },
+  windowId?: number,
+) {
+  if (chat && site !== 'whatsapp') return false
   const selected = chat
     ? await chrome.tabs.get(chat.tab).catch(() => undefined)
-    : await findTab(site)
-  if (!selected?.url || !matches(site, selected.url)) {
+    : await findTab(site, windowId)
+  if (
+    !selected?.url ||
+    selected.incognito ||
+    (windowId !== undefined && selected.windowId !== windowId) ||
+    !matches(site, selected.url)
+  ) {
     if (chat) return false
-    await chrome.tabs.create({ url: addresses[site] })
+    await chrome.tabs.create({
+      url: addresses[site],
+      ...(windowId !== undefined ? { windowId } : {}),
+    })
     return true
   }
   let opened = true
@@ -85,11 +108,11 @@ export function toLibrary(posts: LivePost[]): Library {
 }
 
 // A site can close or navigate during a scan. Never keep its stale data on failure.
-async function scan(site: Platform, state: LiveState) {
+async function scan(site: Platform, state: LiveState, windowId?: number) {
   const source: SourceState = { status: 'closed', count: 0 }
   state.sources[site] = source
   try {
-    const tab = await findTab(site)
+    const tab = await findTab(site, windowId)
     if (tab?.id === undefined) return []
     source.tab = tab.id
     if (tab.discarded) {
@@ -115,12 +138,12 @@ async function scan(site: Platform, state: LiveState) {
   }
 }
 
-export async function collect(inbox: boolean): Promise<LiveState> {
+export async function collect(inbox: boolean, windowId?: number): Promise<LiveState> {
   const state: LiveState = { sources: {}, library: toLibrary([]), chats: [], checked: 0 }
-  if (inbox) await scan('whatsapp', state)
+  if (inbox) await scan('whatsapp', state, windowId)
   else
     state.library = toLibrary(
-      (await Promise.all(timelines.map((site) => scan(site, state)))).flat(),
+      (await Promise.all(timelines.map((site) => scan(site, state, windowId)))).flat(),
     )
   state.checked = Date.now()
   return state

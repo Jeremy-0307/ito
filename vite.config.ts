@@ -1,13 +1,21 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-export default defineConfig(({ mode }) => ({
-  base: './',
-  plugins: [react()],
-  publicDir: mode === 'live' ? 'extension' : 'public',
-  build: {
-    outDir: mode === 'live' ? 'dist-live' : 'dist',
-    // Keep injected functions self-contained when Chrome serializes their source.
-    minify: mode !== 'live',
-  },
-}))
+export default defineConfig(({ mode }) => {
+  if (mode === 'live')
+    return {
+      publicDir: 'extension',
+      build: {
+        outDir: 'dist-live',
+        // Preserve the standalone reader functions passed to chrome.scripting.
+        minify: false,
+        lib: {
+          entry: 'src/connector.ts',
+          name: 'ItoConnector',
+          formats: ['iife' as const],
+          fileName: () => 'connector.js',
+        },
+      },
+    }
+  return { base: './', plugins: [react()] }
+})
