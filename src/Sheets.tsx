@@ -1,0 +1,239 @@
+import { useEffect, useRef, useState } from 'react'
+import { Check, X } from 'lucide-react'
+import { Balance, SourceFilter, Original, EntryActions } from './Feed'
+import { Action, Photo, Brand } from './ui'
+import { empty, link, merge, parseChat, parseLibrary, type Entry } from './data'
+import { type Sheet, initial, useApp } from './state'
+
+function Importer({ chat }: { chat: boolean }) {
+  const { open, commit, library, notify } = useApp()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function read(files: File[]) {
+    if (!files.length) return
+    setBusy(true)
+    try {
+      let data = library
+      for (const file of files) {
+        if (file.size > 50_000_000) throw Error('Choose an export smaller than 50 MB.')
+        const text = await file.text()
+        const parsed = chat ? { ...empty, chats: [parseChat(text, file.name)] } : parseLibrary(text)
+        data = merge(data, parsed)
+      }
+      await commit(data)
+      notify(
+        chat
+          ? data.chats.length + ' conversations'
+          : data.entries.length.toLocaleString() +
+              ' links · ' +
+              data.channels.length.toLocaleString() +
+              ' channels',
+      )
+      open(null)
+      location.hash = chat ? 'messages/0' : 'feed'
+    } catch (e) {
+      setError(
+        e instanceof Error && !(e instanceof SyntaxError)
+          ? e.message
+          : 'Check the file format and try again.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <h2>{chat ? 'Import conversation' : 'Import library'}</h2>
+      <p>
+        {chat
+          ? 'Choose a WhatsApp .txt export without media. A matching file name replaces that conversation.'
+          : 'Select Watch Later and channel files together, or load a list of links. Supports CSV and JSON.'}
+      </p>
+      {!chat && (
+        <details>
+          <summary>Supported columns</summary>
+          <p>
+            Use video_id or Video ID for videos, channel_id and channel for creators, or url and an
+            optional title for individual links.
+          </p>
+        </details>
+      )}
+      <p>Files stay in this browser.</p>
+      <input
+        type="file"
+        aria-label={chat ? 'Chat file' : 'Library files'}
+        accept={chat ? '.txt' : '.csv,.json'}
+        disabled={busy}
+        multiple={!chat}
+        onChange={(e) => {
+          read(Array.from(e.target.files || []))
+          e.target.value = ''
+        }}
+      />
+      {busy && <p>Importing…</p>}
+      {error && <p role="alert">{error}</p>}
+    </>
+  )
+}
+
+function NewLink() {
+  const { library, commit, open, notify } = useApp()
+  const [error, setError] = useState('')
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const fields = new FormData(e.currentTarget)
+        const item = link(String(fields.get('url')), String(fields.get('label')))
+        if (!item) return setError('Use an Instagram, YouTube, Reddit or X link.')
+        if (library.entries.some((v) => v.url === item.url))
+          return setError('This link is already in your library.')
+        try {
+          await commit(merge(library, { ...empty, entries: [item] }))
+          open(null)
+          notify('Added to library')
+          location.hash = 'feed'
+        } catch {
+          setError('Could not save the link. Check browser storage.')
+        }
+      }}
+    >
+      <h2>Add link</h2>
+      <label>
+        Post URL
+        <input name="url" autoFocus type="url" required maxLength={2048} />
+      </label>
+      <label>
+        Title (optional)
+        <input name="label" maxLength={220} />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <button className="primary">Save to library</button>
+    </form>
+  )
+}
+
+function Details({ item }: { item: Entry }) {
+  const { open, channels } = useApp()
+  return (
+    <>
+      <div className="row">
+        <Brand source={item.source} />
+        <small>
+          {channels.get(item.channel || '')} {item.date}
+        </small>
+      </div>
+      <h2>{item.title}</h2>
+      <Photo item={item} />
+      {item.description && <p>{item.description}</p>}
+      {item.tags?.length ? <small>{item.tags.join(' · ')}</small> : null}
+      {item.restricted && <p>Access to this video may be limited.</p>}
+      <div className="row">
+        <Original item={item} />
+        <span className="grow" />
+        <EntryActions item={item} />
+      </div>
+      {item.channel && channels.has(item.channel) && (
+        <a
+          className="quiet"
+          href={'#people/' + encodeURIComponent(item.channel)}
+          onClick={() => open(null)}
+        >
+          More from this channel
+        </a>
+      )}
+    </>
+  )
+}
+
+export function Sheets({ sheet }: { sheet: Sheet }) {
+  const { prefs, update, open, commit, notify } = useApp()
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      aria-label={typeof sheet === 'string' ? sheet : 'Post details'}
+      onCancel={() => open(null)}
+      onClick={(e) => {
+        if (e.target === ref.current) open(null)
+      }}
+    >
+      <div className="panel">
+        <Action extra="close" label="Close" onClick={() => open(null)}>
+          <X />
+        </Action>
+        {sheet === 'settings' && (
+          <>
+            <h2>Settings</h2>
+            <button
+              className="pick"
+              aria-pressed={prefs.light}
+              onClick={() => update({ light: !prefs.light })}
+            >
+              Light mode{prefs.light && <Check />}
+            </button>
+            <button
+              className="pick"
+              aria-pressed={prefs.thumbnails}
+              onClick={() => update({ thumbnails: !prefs.thumbnails })}
+            >
+              YouTube thumbnails{prefs.thumbnails && <Check />}
+            </button>
+            <small>
+              Loading thumbnails shares displayed video IDs with YouTube’s image servers.
+            </small>
+            <button className="pick" onClick={() => open('import')}>
+              Import library
+            </button>
+            <button className="pick" onClick={() => open('chat')}>
+              Import conversation
+            </button>
+            <button className="quiet danger" onClick={() => open('clear')}>
+              Clear local data
+            </button>
+            <small>Ito · 0.1 beta · Stored only in this browser</small>
+          </>
+        )}
+        {sheet === 'clear' && (
+          <>
+            <h2>Clear local data?</h2>
+            <p>
+              This removes all imports, bookmarks, and preferences from this browser. Original files
+              stay unchanged.
+            </p>
+            <div className="row">
+              <button className="secondary" onClick={() => open(null)}>
+                Cancel
+              </button>
+              <button
+                className="danger"
+                onClick={async () => {
+                  try {
+                    await commit(empty)
+                    update(initial)
+                    open(null)
+                    location.hash = 'feed'
+                  } catch {
+                    notify('Could not clear this library.')
+                  }
+                }}
+              >
+                Clear data
+              </button>
+            </div>
+          </>
+        )}
+        {(sheet === 'import' || sheet === 'chat') && <Importer chat={sheet === 'chat'} />}
+        {sheet === 'link' && <NewLink />}
+        {sheet === 'filter' && <SourceFilter />}
+        {sheet === 'balance' && <Balance />}
+        {typeof sheet !== 'string' && <Details item={sheet} />}
+      </div>
+    </dialog>
+  )
+}

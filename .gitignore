@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.DS_Store
+.env*
+*.log
+coverage/
+playwright-report/
+test-results/
+
+# Personal imports and local preview data
+*.csv
+*.zip
+*.txt
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+.private/
+imports/
