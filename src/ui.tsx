@@ -1,16 +1,23 @@
 import { useState, type ReactNode } from 'react'
-import { FaRedditAlien, FaXTwitter } from 'react-icons/fa6'
+import { FaRedditAlien, FaXTwitter, FaWhatsapp } from 'react-icons/fa6'
 import { FiInstagram, FiYoutube } from 'react-icons/fi'
 import { Search, X } from 'lucide-react'
 import { names, clock, type Entry } from './data'
 import { useApp } from './state'
 import type { Source } from './balance'
 
-const brands = { instagram: FiInstagram, youtube: FiYoutube, reddit: FaRedditAlien, x: FaXTwitter }
-export function Brand({ source }: { source: Source }) {
+const brands = {
+  whatsapp: FaWhatsapp,
+  instagram: FiInstagram,
+  youtube: FiYoutube,
+  reddit: FaRedditAlien,
+  x: FaXTwitter,
+}
+export function Brand({ source }: { source: Source | 'whatsapp' }) {
   const Symbol = brands[source]
+  const label = source === 'whatsapp' ? 'WhatsApp' : names[source]
   return (
-    <span className="brand" title={names[source]} role="img" aria-label={names[source]}>
+    <span className="brand" title={label} role="img" aria-label={label}>
       <Symbol aria-hidden="true" />
     </span>
   )
@@ -30,9 +37,22 @@ export function Avatar({ name }: { name: string }) {
   )
 }
 export function Photo({ item }: { item: Entry }) {
-  const { prefs } = useApp()
+  const { prefs, live } = useApp()
   const [failed, setFailed] = useState(false)
-  if (!prefs.thumbnails || !item.video || failed || item.restricted) return null
+  if (failed || item.restricted) return null
+  if (live && item.image)
+    return (
+      <span className="photo social-photo">
+        <img
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          src={item.image}
+          onError={() => setFailed(true)}
+        />
+      </span>
+    )
+  if (!prefs.thumbnails || !item.video) return null
   return (
     <span className="photo">
       <img

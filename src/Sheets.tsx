@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { Balance, SourceFilter, Original, EntryActions } from './Feed'
+import { LiveSources, Shortcuts } from './LivePanel'
 import { Action, Photo, Brand } from './ui'
 import { empty, link, merge, parseChat, parseLibrary, type Entry } from './data'
 import { type Sheet, initial, useApp } from './state'
@@ -120,7 +121,7 @@ function Details({ item }: { item: Entry }) {
       <div className="row">
         <Brand source={item.source} />
         <small>
-          {channels.get(item.channel || '')} {item.date}
+          {item.author || channels.get(item.channel || '')} {item.date}
         </small>
       </div>
       <h2>{item.title}</h2>
@@ -147,7 +148,7 @@ function Details({ item }: { item: Entry }) {
 }
 
 export function Sheets({ sheet }: { sheet: Sheet }) {
-  const { prefs, update, open, commit, notify } = useApp()
+  const { live, prefs, update, open, commit, notify } = useApp()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
@@ -187,24 +188,36 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
             <small>
               Loading thumbnails shares displayed video IDs with YouTube’s image servers.
             </small>
-            <button className="pick" onClick={() => open('import')}>
-              Import library
-            </button>
-            <button className="pick" onClick={() => open('chat')}>
-              Import conversation
-            </button>
+            {live ? (
+              <LiveSources inbox={!!live.state?.sources.whatsapp} />
+            ) : (
+              <>
+                <Shortcuts />
+                <button className="pick" onClick={() => open('import')}>
+                  Import library
+                </button>
+                <button className="pick" onClick={() => open('chat')}>
+                  Import conversation
+                </button>
+              </>
+            )}
             <button className="quiet danger" onClick={() => open('clear')}>
               Clear local data
             </button>
-            <small>Ito · 0.1 beta · Stored only in this browser</small>
+            <small>
+              {live
+                ? 'Ito Live · 0.2 beta · Chat previews stay in memory'
+                : 'Ito · 0.2 beta · Stored only in this browser'}
+            </small>
           </>
         )}
         {sheet === 'clear' && (
           <>
             <h2>Clear local data?</h2>
             <p>
-              This removes all imports, bookmarks, and preferences from this browser. Original files
-              stay unchanged.
+              {live
+                ? 'Remove bookmarks, opened links and preferences from Ito Live? Your accounts stay signed in.'
+                : 'This removes all imports, bookmarks, and preferences from this browser. Original files stay unchanged.'}
             </p>
             <div className="row">
               <button className="secondary" onClick={() => open(null)}>
@@ -231,7 +244,12 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
         {(sheet === 'import' || sheet === 'chat') && <Importer chat={sheet === 'chat'} />}
         {sheet === 'link' && <NewLink />}
         {sheet === 'filter' && <SourceFilter />}
-        {sheet === 'balance' && <Balance />}
+        {sheet === 'balance' && (
+          <>
+            <Balance />
+            {live && <LiveSources />}
+          </>
+        )}
         {typeof sheet !== 'string' && <Details item={sheet} />}
       </div>
     </dialog>

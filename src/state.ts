@@ -1,3 +1,4 @@
+import type { useLive } from './useLive'
 import { createContext, useContext } from 'react'
 import { createStore, get, set } from 'idb-keyval'
 import { defaultWeights, sources, type Source, type Weights } from './balance'
@@ -8,6 +9,7 @@ export type Preferences = {
   thumbnails: boolean
   weights: Weights
   enabled: Source[]
+  kept?: Entry[]
   saved: string[]
   viewed: string[]
 }
@@ -27,6 +29,7 @@ export const writeLibrary = (library: Library) => set('content', library, store)
 export type Sheet = 'settings' | 'import' | 'link' | 'filter' | 'balance' | 'clear' | 'chat' | Entry
 export type Person = { id: string; name: string; items: Entry[] }
 type AppContext = {
+  live?: ReturnType<typeof useLive>
   library: Library
   prefs: Preferences
   people: Person[]

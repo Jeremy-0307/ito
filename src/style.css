@@ -827,3 +827,81 @@ nav a.word {
     height: 40px;
   }
 }
+
+.shortcuts {
+  margin-top: 12px;
+  gap: 6px;
+}
+.shortcuts .icon {
+  display: grid;
+  place-items: center;
+}
+.live-panel {
+  width: 100%;
+  display: grid;
+  gap: 5px;
+  padding: 2px 0;
+}
+.live-panel > small {
+  margin-top: 12px;
+  max-width: 38ch;
+  line-height: 1.55;
+}
+.source-row {
+  min-height: 43px;
+  gap: 12px;
+  font-size: 14px;
+}
+.source-row .lucide {
+  width: 14px;
+  color: var(--muted);
+}
+.source-row:hover,
+.shortcuts .icon:hover .brand {
+  color: var(--accent);
+}
+.live-inbox {
+  width: min(100%, 640px);
+  margin: 0 auto;
+  padding: 24px 20px;
+}
+.live-inbox .find {
+  margin: 24px 0 14px;
+}
+.live-inbox button.contact {
+  width: 100%;
+  padding: 14px 8px;
+  gap: 14px;
+}
+.live-inbox .copy {
+  flex: 1;
+  gap: 5px;
+}
+.live-inbox .copy > small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.unread {
+  height: 7px;
+  width: 7px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+.story > span:first-child {
+  white-space: pre-line;
+}
+.story .social-photo,
+.panel .social-photo {
+  aspect-ratio: auto;
+  background: transparent;
+}
+.story .social-photo img,
+.panel .social-photo img {
+  object-fit: contain;
+  max-height: 65vh;
+  height: auto;
+}
+.panel .balance + .live-panel {
+  margin-top: 12px;
+}

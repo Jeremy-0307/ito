@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Ito Live",
+  "version": "0.2.0",
+  "minimum_chrome_version": "121",
+  "description": "Blend Instagram, X and Watch Later from your open tabs. See visible WhatsApp chat previews in a separate inbox.",
+  "permissions": ["scripting"],
+  "host_permissions": [
+    "https://www.instagram.com/*",
+    "https://x.com/*",
+    "https://www.youtube.com/*",
+    "https://web.whatsapp.com/*"
+  ],
+  "action": { "default_title": "Open Ito" },
+  "background": { "service_worker": "launch.js" },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; connect-src 'none'; img-src 'self' https://i.ytimg.com https://pbs.twimg.com https://*.cdninstagram.com https://*.fbcdn.net; object-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+  }
+}

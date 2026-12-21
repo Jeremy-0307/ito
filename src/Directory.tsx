@@ -3,10 +3,11 @@ import { ArrowLeft, ArrowUpRight, Import } from 'lucide-react'
 import { Action, Avatar, Find } from './ui'
 import { normalized } from './data'
 import { useApp } from './state'
+import { LiveEmpty } from './LivePanel'
 import { Empty, More, Timeline } from './Feed'
 
 export function Directory({ messages, selected }: { messages: boolean; selected: string }) {
-  const { library, people, open } = useApp()
+  const { live, library, people, open } = useApp()
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(50)
   const [filter, setFilter] = useState('')
@@ -19,15 +20,24 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
         id: String(index),
         info: c.messages.length.toLocaleString() + ' messages',
       }))
-    : people.map((c) => ({ name: c.name, id: c.id, info: c.items.length + ' saved' }))
+    : people.map((c) => ({
+        name: c.name,
+        id: c.id,
+        info: live
+          ? c.items.length + (c.items.length === 1 ? ' post' : ' posts')
+          : c.items.length + ' saved',
+      }))
   const rows = directory.filter((c) => normalized(c.name).includes(normalized(query)))
   const current = rows.find((c) => c.id === selected) || rows[0]
   const person = messages ? undefined : people.find((c) => c.id === current?.id)
   const chat = messages ? chats[Number(current?.id)] : undefined
+  if (live && !directory.length) return <LiveEmpty />
   if (!directory.length)
     return messages ? (
       <div className="welcome">
-        <h1>Read a conversation here.</h1>
+        <a className="primary" href="https://web.whatsapp.com/" target="_blank" rel="noreferrer">
+          Open WhatsApp <ArrowUpRight />
+        </a>
         <p>Import a WhatsApp text export without media. It stays in this browser, read-only.</p>
         <button className="primary" onClick={() => open('chat')}>
           <Import />
@@ -56,12 +66,14 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
               setLimit(50)
             }}
           />
-          <Action
-            label={messages ? 'Import conversation' : 'Import library'}
-            onClick={() => open(messages ? 'chat' : 'import')}
-          >
-            <Import />
-          </Action>
+          {!live && (
+            <Action
+              label={messages ? 'Import conversation' : 'Import library'}
+              onClick={() => open(messages ? 'chat' : 'import')}
+            >
+              <Import />
+            </Action>
+          )}
         </div>
         {rows.slice(0, limit).map((row) => (
           <a
@@ -108,7 +120,7 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
         )}
         {person && (
           <>
-            <h2>Saved videos</h2>
+            {!live && <h2>Saved videos</h2>}
             <Timeline items={person.items} compact />
           </>
         )}

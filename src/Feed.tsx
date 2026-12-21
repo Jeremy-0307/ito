@@ -23,6 +23,7 @@ import {
 } from './balance'
 import { names, normalized, clock, type Entry } from './data'
 import { useApp, toggle } from './state'
+import { LiveEmpty, LiveSources, Shortcuts } from './LivePanel'
 import { Action, Avatar, Brand, Find, Photo } from './ui'
 
 export function Balance() {
@@ -167,7 +168,7 @@ export function Empty({ children }: { children: string }) {
 }
 
 export function EntryActions({ item }: { item: Entry }) {
-  const { prefs, update, notify } = useApp()
+  const { prefs, update, notify, live } = useApp()
   const saved = prefs.saved.includes(item.url)
   return (
     <>
@@ -188,7 +189,13 @@ export function EntryActions({ item }: { item: Entry }) {
         label={saved ? 'Remove bookmark' : 'Bookmark'}
         active={saved}
         onClick={() => {
-          update({ saved: toggle(prefs.saved, item.url) })
+          const savedUrls = toggle(prefs.saved, item.url)
+          if (live) {
+            // Keep bookmarks only by explicit request. Drop temporary image URLs.
+            const kept = (prefs.kept || []).filter((e) => e.url !== item.url)
+            if (!saved) kept.unshift({ ...item, image: undefined })
+            update({ saved: savedUrls, kept })
+          } else update({ saved: savedUrls })
           notify(saved ? 'Bookmark removed' : 'Bookmarked')
         }}
       >
@@ -230,7 +237,7 @@ export function Snippet({ item }: { item: Entry }) {
 
 function Article({ item }: { item: Entry }) {
   const { channels, prefs, open } = useApp()
-  const author = channels.get(item.channel || '')
+  const author = item.author || channels.get(item.channel || '')
   const caption = (
     <span className="copy">
       <span className="name">{author || new URL(item.url).hostname}</span>
@@ -248,7 +255,7 @@ function Article({ item }: { item: Entry }) {
   return (
     <article>
       <header className="row">
-        {author ? (
+        {author && channels.has(item.channel || '') ? (
           <a className="by" href={'#people/' + encodeURIComponent(item.channel!)}>
             <Avatar name={author} />
             {caption}
@@ -346,13 +353,14 @@ function Picks({ recent }: { recent: Entry[] }) {
 }
 
 export function Feed({ page }: { page: string }) {
-  const { prefs, library, channels, open, update } = useApp()
+  const { prefs, library, channels, open, update, live } = useApp()
   const [q, change] = useState('')
   const [unopened, showUnopened] = useState(false)
   const recent = useMemo(() => {
+    if (live) return prefs.kept || []
     const index = new Map(library.entries.map((e) => [e.url, e]))
     return prefs.saved.flatMap((url) => index.get(url) ?? [])
-  }, [prefs.saved, library.entries])
+  }, [prefs.saved, library.entries, live, prefs.kept])
   const home = page === 'feed'
   const list = useMemo(() => {
     if (home) return mixPosts(library.entries, prefs.weights, prefs.enabled)
@@ -365,6 +373,7 @@ export function Feed({ page }: { page: string }) {
           normalized(
             [
               e.title,
+              e.author,
               e.channel && channels.get(e.channel),
               names[e.source],
               e.description,
@@ -385,7 +394,8 @@ export function Feed({ page }: { page: string }) {
     channels,
     recent,
   ])
-  if (!library.entries.length) return <Empty>Bring your links together.</Empty>
+  if (live && !library.entries.length && page !== 'saved') return <LiveEmpty />
+  if (!live && !library.entries.length) return <Empty>Bring your links together.</Empty>
   return (
     <div className="feed-layout">
       <section className="timeline">
@@ -440,15 +450,22 @@ export function Feed({ page }: { page: string }) {
       <aside className="inspector">
         {home && <Balance />}
         <section>
-          {page !== 'saved' && <Picks recent={recent} />}
-          <div className="summary">
-            {library.entries.length.toLocaleString()} links · {channels.size.toLocaleString()}{' '}
-            channels
-          </div>
-          <button className="quiet" onClick={() => open('import')}>
-            <Import size={15} />
-            Import library
-          </button>
+          {live ? (
+            <LiveSources />
+          ) : (
+            <>
+              {page !== 'saved' && <Picks recent={recent} />}
+              <div className="summary">
+                {library.entries.length.toLocaleString()} links · {channels.size.toLocaleString()}{' '}
+                channels
+              </div>
+              <button className="quiet" onClick={() => open('import')}>
+                <Import size={15} />
+                Import library
+              </button>
+              <Shortcuts />
+            </>
+          )}
         </section>
       </aside>
     </div>

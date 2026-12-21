@@ -5,6 +5,8 @@ export type Entry = {
   url: string
   source: Source
   title: string
+  author?: string
+  image?: string
   video?: string
   channel?: string
   duration?: number
