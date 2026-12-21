@@ -13,7 +13,8 @@
     "test": "node --test tests/*.test.ts",
     "personal": "node scripts/personal.mjs",
     "build:live": "tsc --noEmit && vite build --mode live",
-    "test:live": "npm run build:live && node tests/live-build.mjs"
+    "test:live": "npm run build:live && node tests/live-build.mjs",
+    "start": "npm run build && npm run personal"
   },
   "dependencies": {
     "idb-keyval": "^6.3.0",
