@@ -1,6 +1,7 @@
 import { scanDirectList } from './directIndex.ts'
 import { readLivePosts } from './livePosts.ts'
 import { readLiveChats, showChat, scanChatList } from './liveChats.ts'
+import { sendInThread, type SendStatus } from './send.ts'
 import {
   directList,
   selectedThread,
@@ -25,6 +26,8 @@ export const messengers = ['whatsapp', 'instagram', 'x'] as const
 export type Platform = keyof typeof addresses
 export const timelines = ['instagram', 'x', 'youtube'] as const
 export type { ChatRow }
+export type ReplyProof = { anchor: string } | { threadKey: string }
+export const connectorBuild = '0.7.0'
 type LivePost = ReturnType<typeof readLivePosts>[number]
 export type SourceState = {
   tab?: number
@@ -97,6 +100,34 @@ async function checkedTab(site: ChatSite, chat: ChatTarget, windowId?: number) {
   )
     return
   return tab
+}
+// Never select a conversation on the send path. A stale tab must stop the
+// operation before anything is typed. The injected function also checks the
+// rendered recipient immediately before insertion and again before the click.
+const sending = new Set<number>()
+export async function reply(
+  site: ChatSite,
+  chat: ChatTarget,
+  windowId: number,
+  proof: ReplyProof,
+  text: string | null,
+): Promise<SendStatus> {
+  if (sending.has(chat.tab)) return 'unavailable'
+  if (text !== null) sending.add(chat.tab)
+  try {
+    const tab = await checkedTab(site, chat, windowId)
+    if (!tab || tab.active) return 'wrong-chat'
+    if ('threadKey' in proof && new URL(tab.url!).pathname.replace(/\/$/, '') !== proof.threadKey)
+      return 'wrong-chat'
+    const [answer] = await chrome.scripting.executeScript({
+      target: { tabId: chat.tab },
+      func: sendInThread,
+      args: [site, { name: chat.name, ...(chat.path && { path: chat.path }), ...proof }, text],
+    })
+    return answer?.result ?? (text === null ? 'unavailable' : 'unconfirmed')
+  } finally {
+    if (text !== null) sending.delete(chat.tab)
+  }
 }
 async function selectChat(site: ChatSite, chat: ChatTarget) {
   const target = { tabId: chat.tab }
@@ -290,7 +321,7 @@ export async function collect(inbox: boolean, windowId?: number): Promise<LiveSt
   const rows = await Promise.all(sites.map((s) => scan(s, inbox, windowId)))
   return {
     version: 4,
-    build: '0.6.0',
+    build: connectorBuild,
     checked: Date.now(),
     library: toLibrary(rows.flatMap((r) => r.posts)),
     chats: rows.flatMap((r) => r.chats),

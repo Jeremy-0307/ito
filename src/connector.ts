@@ -6,6 +6,7 @@ import {
   olderThread,
   indexChats,
   prepare,
+  reply,
   type Platform,
 } from './live.ts'
 
@@ -17,6 +18,8 @@ type Command = {
   before?: unknown
   loaded?: unknown
   threadKey?: unknown
+  anchor?: unknown
+  text?: unknown
   tab?: unknown
   indexed?: unknown
   chat?: { name?: unknown; tab?: unknown; path?: unknown }
@@ -59,7 +62,9 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
 
   if (
     typeof request.action !== 'string' ||
-    !['open', 'thread', 'refresh-thread', 'older-thread'].includes(request.action) ||
+    !['open', 'thread', 'refresh-thread', 'older-thread', 'check-composer', 'send-text'].includes(
+      request.action,
+    ) ||
     typeof request.site !== 'string' ||
     !Object.hasOwn(addresses, request.site)
   )
@@ -83,6 +88,37 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
       name,
       tab: source,
       ...(site === 'x' && typeof path === 'string' ? { path } : {}),
+    }
+    if (request.action === 'check-composer' || request.action === 'send-text') {
+      const { anchor, threadKey, text } = request
+      const probe = request.action === 'check-composer'
+      if (
+        probe
+          ? text !== undefined
+          : typeof text !== 'string' || !text.trim() || text.length > 4000 || text.includes('\0')
+      )
+        throw Error('Invalid reply')
+      const body = typeof text === 'string' ? text : null
+      if (site === 'whatsapp') {
+        if (
+          typeof anchor !== 'string' ||
+          !anchor.trim() ||
+          anchor.length > 512 ||
+          threadKey !== undefined
+        )
+          throw Error('Missing message identifier')
+        return reply(site, target, tab.windowId, { anchor }, body)
+      }
+      if (
+        anchor !== undefined ||
+        typeof threadKey !== 'string' ||
+        threadKey.length > 512 ||
+        (site === 'instagram'
+          ? !/^\/direct\/t\/[\w-]+$/.test(threadKey)
+          : threadKey !== target.path?.replace(/\/$/, ''))
+      )
+        throw Error('Invalid reply thread')
+      return reply(site, target, tab.windowId, { threadKey }, body)
     }
     if (request.action === 'older-thread') {
       const { before, loaded, threadKey } = request

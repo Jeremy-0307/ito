@@ -36,28 +36,44 @@ function windowKey(lines: Line[]) {
   return value
 }
 
+function hasImage(line: Line) {
+  return !!line.image || !!line.images?.length
+}
+
+function withKnownImages(line: Line, known?: Line) {
+  if (!known || hasImage(line) || !hasImage(known) || line.text !== known.text) return line
+  return {
+    ...line,
+    ...(known.image ? { image: known.image } : {}),
+    ...(known.images ? { images: known.images } : {}),
+  }
+}
+
 // Provider IDs distinguish separate messages with identical content and
 // let edits replace the right occurrence. Without IDs, compare ordered runs.
 function fingerprint(line: Line) {
   if (line.id) return 'id:' + line.id
-  // Live Instagram cards can carry only an image. Its signature can change
-  // on every render. Compare paths in memory, never persist them.
-  const image =
-    line.image && !line.links?.length && URL.canParse(line.image)
-      ? new URL(line.image).pathname
-      : undefined
+  // Image URLs can be signed again on every render. Compare paths in
+  // memory, never persist them. Rendered blobs have no stable URL.
+  const images = line.images?.length ? line.images : line.image ? [line.image] : undefined
+  const paths = !line.links?.length
+    ? images?.map((url) =>
+        url.startsWith('data:') ? url : URL.canParse(url) ? new URL(url).pathname : undefined,
+      )
+    : undefined
   return JSON.stringify([
     line.time || null,
     line.outgoing,
     line.author || null,
     line.text,
     line.links,
-    image,
+    paths,
   ])
 }
 
 function withoutImage(line: Line) {
-  if (line.image && !line.id && line.text) return fingerprint({ ...line, image: undefined })
+  if (hasImage(line) && !line.id && line.text)
+    return fingerprint({ ...line, image: undefined, images: undefined })
 }
 
 function overlap(
@@ -134,7 +150,7 @@ function join(
   if (!incoming.length) return old
   const a = old.map(fingerprint)
   const b = incoming.map(fingerprint)
-  const cards = sameThread && (old.some((m) => m.image) || incoming.some((m) => m.image))
+  const cards = sameThread && (old.some(hasImage) || incoming.some(hasImage))
   const start = overlap(
     a,
     b,
@@ -143,12 +159,7 @@ function join(
     cards ? incoming.map(withoutImage) : undefined,
   )
   if (start !== undefined) {
-    const page = cards
-      ? incoming.map((m, i) => {
-          const known = old[start + i]
-          return !m.id && !m.image && known?.image ? { ...m, image: known.image } : m
-        })
-      : incoming
+    const page = cards ? incoming.map((m, i) => withKnownImages(m, old[start + i])) : incoming
     return [...old.slice(0, Math.max(0, start)), ...page, ...old.slice(start + incoming.length)]
   }
   if (!sameThread) return incoming
@@ -160,7 +171,7 @@ function join(
       if (i < left) continue
       combined.push(
         ...join(old.slice(left, i), incoming.slice(right, j), capture, true, false),
-        incoming[j],
+        withKnownImages(incoming[j], old[i]),
       )
       left = i + 1
       right = j + 1
@@ -181,6 +192,14 @@ export function mergeHistory(old: Line[], incoming: Line[], capture: Capture = '
   check(!prior || !next || prior === next)
   const combined = join(old, incoming, capture, !!prior && prior === next)
   const edits = new Map(incoming.filter((m) => m.id).map((m) => [m.id, m]))
+  // A virtualized chat may re-render the caption before the photo loads.
+  if (prior && prior === next) {
+    for (const line of old) {
+      if (!line.id || !hasImage(line)) continue
+      const edit = edits.get(line.id)
+      if (edit) edits.set(line.id, withKnownImages(edit, line))
+    }
+  }
   const seen = new Set<string>()
   const result: Line[] = []
   for (const message of combined) {
@@ -213,13 +232,19 @@ function clean(line: Line, threadKey: string): Line {
   ]
   return {
     threadKey,
-    ...(line.id && line.id.length <= 1024 && !/\s|:\/\//.test(line.id) ? { id: line.id } : {}),
+    ...(line.id && line.id.length <= 1024 && !/\s|:\/\/|data:|blob:/i.test(line.id)
+      ? { id: line.id }
+      : {}),
     text: text(line.text, 10000),
     outgoing: line.outgoing === true,
     ...(line.time ? { time: text(line.time, 96) } : {}),
     ...(line.author ? { author: text(line.author, 512) } : {}),
     ...(links.length ? { links } : {}),
   }
+}
+
+function hasContent(item: Line) {
+  return !!item.text.trim() || !!item.links?.length
 }
 
 // Compare the exact persisted projection inside the write transaction.
@@ -229,7 +254,7 @@ function mirrorsStored(previous: Line[], old: Line[], threadKey: string) {
   let i = 0
   for (const line of previous) {
     const item = clean(line, threadKey)
-    if (!item.text && !item.links?.length) continue
+    if (!hasContent(item)) continue
     if (JSON.stringify(item) !== JSON.stringify(old[i++])) return false
   }
   return i === old.length
@@ -254,14 +279,22 @@ export async function listHistory(): Promise<SavedRow[]> {
 // cannot establish continuity, even if the title is unique in the sidebar.
 const anchorKey = (id: string) => ['anchor', 'whatsapp', id]
 
-async function identifyPage(db: IDBObjectStore, lines: Line[]) {
-  const ids = [...new Set(lines.map((line) => line.id!))]
+async function identifyPage(db: IDBObjectStore, lines: Line[], previous: Line[], prior?: string) {
+  const ids = new Set(lines.map((line) => line.id!))
   const keys = await Promise.all(
-    ids.map((id) => promisifyRequest<string | undefined>(db.get(anchorKey(id)))),
+    [...ids].map((id) => promisifyRequest<string | undefined>(db.get(anchorKey(id)))),
   )
   const matched = new Set(keys.filter((k): k is string => !!k))
+  // Photo-only IDs never enter the anchor index. While the chat is open,
+  // a shared ID still establishes continuity with the displayed window.
+  const shared =
+    !!prior && prior.startsWith('window/') && previous.some((m) => m.id && ids.has(m.id))
+  if (shared && previous.some((m) => hasContent(clean(m, prior)))) matched.add(prior)
   check(matched.size <= 1)
-  return [...matched][0] ?? 'window/' + ids[0]
+  // The first visible message can be a photo. Avoid embedding its ID in
+  // every saved text, even if the first text arrives on a later page.
+  const threadKey = [...matched][0] ?? (shared ? prior : 'window/' + crypto.randomUUID())
+  return { threadKey, shared }
 }
 
 export async function saveHistory(
@@ -279,20 +312,29 @@ export async function saveHistory(
     lines.every((line) => line.id && /^[A-Za-z0-9_-]{16,128}$/.test(line.id))
   if (!opaque && (!direct || (!confirmed && !(row.site === 'x' && row.path)))) return lines
 
-  // Older pages and normal reads can each contain image-only cards. Keep
-  // those on screen until the conversation closes, scoped to its exact URL.
-  const liveCards =
-    row.site === 'instagram' &&
-    confirmed &&
-    previous.some((line) => line.image) &&
-    windowKey(previous) === confirmed
-  if (liveCards) lines = mergeHistory(previous, lines, capture)
-
+  const prior = previous.some(hasImage) ? windowKey(previous) : undefined
   return store('readwrite', async (db) => {
-    const threadKey = direct ?? (await identifyPage(db, lines))
+    const { threadKey, shared } = direct
+      ? { threadKey: direct, shared: false }
+      : await identifyPage(db, lines, previous, prior)
     const key = ['lines', row.site, threadKey]
     const old = (await promisifyRequest<Line[] | undefined>(db.get(key))) ?? []
     check(!old.length || windowKey(old) === threadKey)
+    const liveCards = prior === threadKey || shared
+    const current = liveCards && mirrorsStored(previous, old, threadKey)
+    const photosOnly = lines.every((m) => !hasContent(clean(m, threadKey)))
+    if (liveCards) {
+      // Another tab may have edited a message outside the incoming page.
+      const latest = current ? undefined : new Map(old.map((m) => [m.id, m]))
+      const before = previous.map((m) => {
+        const saved = m.id && latest?.get(m.id)
+        if (saved && !mirrorsStored([m], [saved], threadKey)) return withKnownImages(saved, m)
+        // An overlapping page can resolve the saved key of a photo-only window.
+        return prior === threadKey ? m : { ...m, threadKey }
+      })
+      const page = confirmed ? lines : lines.map((m) => ({ ...m, threadKey }))
+      lines = mergeHistory(before, page, capture)
+    }
     const meta: SavedRow = {
       threadKey,
       site: row.site,
@@ -310,21 +352,19 @@ export async function saveHistory(
     for (const message of lines.slice(-limit)) {
       const item = clean(message, threadKey)
       pending.push(message.threadKey ? message : { ...message, threadKey })
-      if (!item.text && !item.links?.length) continue
+      if (!hasContent(item)) continue
       fresh.push(item)
       live.set(item, pending)
       pending = []
     }
     const last = fresh.at(-1)
-    if (!last)
-      return (capture === 'earlier' ? [...pending, ...old] : [...old, ...pending]).slice(-limit)
+    if (!last) return mergeHistory(old, pending, capture)
     live.get(last)!.push(...pending)
     // Matching again after removing images can split an already verified
     // sequence of repeated authors. Only reconcile if storage has changed.
-    const merged =
-      liveCards && mirrorsStored(previous, old, threadKey)
-        ? fresh
-        : mergeHistory(old, fresh, capture)
+    const merged = current ? fresh : mergeHistory(old, fresh, capture)
+    const visible = merged.flatMap((m) => live.get(m) ?? [m]).slice(-limit)
+    if (photosOnly) return visible
     if (opaque) {
       const retained = new Set(merged.map((m) => m.id))
       for (const m of old) if (m.id && !retained.has(m.id)) db.delete(anchorKey(m.id))
@@ -333,7 +373,7 @@ export async function saveHistory(
     db.put(merged, key)
     db.put(meta, ['row', row.site, threadKey])
     await promisifyRequest(db.transaction)
-    return merged.flatMap((m) => live.get(m) ?? [m]).slice(-limit)
+    return visible
   })
 }
 

@@ -7,16 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  ChevronDown,
-  Plus,
-  MessageCircle,
-  Send,
-  RefreshCw,
-  SlidersHorizontal,
-} from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, MessageCircle, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import { useApp } from './state'
 import { Action, Avatar, Brand, Find } from './ui'
 import { normalized } from './data'
@@ -27,8 +18,10 @@ import { findEarlier } from './earlier'
 import { ConnectionStatus, LiveSources, MoreChats, labels } from './LivePanel'
 import { LinkAccounts } from './LinkAccounts'
 import { MessageText } from './PostViewer'
-import { postFromUrl } from './embeds'
-import type { ChatRow, Line } from './direct'
+import { ChatPhotos } from './ChatPhotos'
+import { Composer, type Drafts, type DraftWriter } from './Composer'
+import type { ReplyProof } from './live'
+import type { ChatRow, ChatSite, Line } from './direct'
 import {
   conversations,
   timeline,
@@ -38,6 +31,17 @@ import {
 } from './conversations'
 
 type Result = Line[] | null
+// Only use an ID or path observed on the open page, never a cached message
+// that happened to be in the merged timeline.
+function replyProof(site: ChatSite, current: Line[]): ReplyProof | undefined {
+  if (site === 'whatsapp') {
+    const anchor = current.findLast((m) => m.id && m.text)?.id ?? current.findLast((m) => m.id)?.id
+    return anchor ? { anchor } : undefined
+  }
+  const threadKey = current[0]?.threadKey
+  if (threadKey && current.every((m) => m.threadKey === threadKey)) return { threadKey }
+}
+
 function Reader({
   row,
   tab,
@@ -53,7 +57,7 @@ function Reader({
   previous?: Line[]
   paging: boolean
   tab?: number
-  report: (id: string, result: Result) => void
+  report: (id: string, result: Result, proof?: ReplyProof) => void
 }) {
   const { site = 'whatsapp', name, path } = row
   const id = identity(row).id
@@ -73,7 +77,7 @@ function Reader({
   useEffect(() => {
     let stopped = false
     let timer: number
-    const key = JSON.stringify([tab, id])
+    const key = JSON.stringify([tab, id, retry])
     if (local) {
       void loadHistory({ name, site, path, threadKey: local, preview: '', time: '', unread: false })
         .then((saved) => {
@@ -98,7 +102,7 @@ function Reader({
         // WhatsApp changes its active row's tabindex. Read an already-open
         // thread directly instead of clicking the contact a second time.
         let lines = await readThread(site, target, false)
-        if (first && !stopped && !document.hidden && (retry > 0 || !attempted.has(key))) {
+        if (first && !stopped && !document.hidden && !attempted.has(key)) {
           attempted.add(key)
           if (lines === null) lines = await readThread(site, target, true, indexed())
         }
@@ -112,11 +116,12 @@ function Reader({
             const result = await save(lines)
             if (stopped || document.hidden) return
             last = stamp
-            report(id, result)
+            report(id, result, replyProof(site, lines))
             if (path || result.some((line) => line.threadKey)) refreshDirectory?.()
           }
         }
       } catch {
+        last = ''
         if (!stopped && !document.hidden) report(id, null)
       } finally {
         if (!stopped && !document.hidden) timer = window.setTimeout(() => void read(false), 5000)
@@ -131,7 +136,7 @@ function Reader({
   return null
 }
 
-type Drafts = Record<string, string>
+type Response = { lines: Line[]; verified: boolean; proof?: ReplyProof }
 function Thread({
   chat,
   attempted,
@@ -141,27 +146,26 @@ function Thread({
   chat: Conversation
   attempted: Set<string>
   drafts: Drafts
-  write: (drafts: Drafts) => void
+  write: DraftWriter
 }) {
   const { selectChat, people, notify, open, live } = useApp()
   const { rows, name } = chat
   const unavailable = chat.accounts.filter(
     (a) => a.dm && !rows.some((r) => identity(r).id === a.id),
   )
-  const [responses, set] = useState<Record<string, { lines: Line[]; verified: boolean }>>({})
+  const [responses, set] = useState<Record<string, Response>>({})
   const [retry, again] = useState<Record<string, number>>({})
   const preferred = chat.accounts[0].replyVia
   const [to, choose] = useState(() => {
     const route = preferred && rows.find((r) => r.site === preferred)
     return identity(route || chat.latest).id
   })
-  const [adding, add] = useState(false)
+  const [sent, refresh] = useState<Record<string, number>>({})
   const recipient =
     rows.find((r) => !r.cached && identity(r).id === to) ??
     rows.find((r) => !r.cached) ??
     chat.latest
   const recipientId = identity(recipient).id
-  const draft = drafts[recipientId] ?? ''
   const person = people.find((p) => p.id === chat.id)
   const list = useRef<HTMLDivElement>(null)
   const tabFor = (r: ChatRow) =>
@@ -169,17 +173,16 @@ function Thread({
   const tab = tabFor(recipient)
   const site = recipient.site || 'whatsapp'
   const label = labels[site]
-  const report = useCallback(
-    (id: string, result: Result) =>
-      set((prev) => ({
-        ...prev,
-        [id]: {
-          lines: result?.length ? result : (prev[id]?.lines ?? []),
-          verified: result !== null,
-        },
-      })),
-    [],
-  )
+  const report = useCallback((id: string, result: Result, proof?: ReplyProof) => {
+    set((prev) => ({
+      ...prev,
+      [id]: {
+        lines: result?.length ? result : (prev[id]?.lines ?? []),
+        verified: result !== null,
+        proof,
+      },
+    }))
+  }, [])
   const pending = rows.filter(
     (r) => (r.cached || tabFor(r) !== undefined) && responses[identity(r).id] === undefined,
   )
@@ -245,7 +248,7 @@ function Thread({
         const result = saved.some((m) => m.threadKey)
           ? saved
           : mergeHistory(previous, page, 'earlier')
-        report(id, result)
+        report(id, result, replyProof(row.site, page))
         if (result.length <= previous.length) return 'No additional messages from ' + label + '.'
       } catch {
         return 'Couldn’t verify the earlier messages in ' + label + '. Check the source chat.'
@@ -271,19 +274,12 @@ function Thread({
       }
     } else if (bottom.current) el.scrollTop = el.scrollHeight
   }, [lines.length, lines.at(-1)?.line.text, loading])
-  async function review(copy: boolean) {
+  async function review() {
     if (tab === undefined) return
     if (!responses[recipientId]?.verified) {
       notify('Wait for Ito to verify this chat before replying.')
       return
     }
-    if (copy)
-      try {
-        await navigator.clipboard.writeText(draft)
-      } catch {
-        notify('Could not copy. Select your draft and copy it manually.')
-        return
-      }
     const target = { name: recipient.name, path: recipient.path, tab }
     const opened = await openLocal(site, target).catch(() => false)
     if (!opened) notify('Could not verify this chat. Check the source tab.')
@@ -299,7 +295,7 @@ function Thread({
             previous={responses[id]?.lines}
             paging={loading}
             tab={source}
-            key={id}
+            key={id + ':' + (sent[id] ?? 0)}
             report={report}
             attempted={attempted}
             retry={retry[id] ?? 0}
@@ -315,7 +311,7 @@ function Thread({
           <h2>{name}</h2>
         </div>
         {tab !== undefined && (
-          <Action label={'Open conversation in ' + label} onClick={() => void review(false)}>
+          <Action label={'Open conversation in ' + label} onClick={() => void review()}>
             <ArrowUpRight />
           </Action>
         )}
@@ -419,7 +415,7 @@ function Thread({
         {live?.snapshot && <div className="dateline">Snapshot</div>}
         {!pending.length && !lines.length && !failed.length && (
           <p className="empty">
-            No text loaded. Open the original conversation to see media and older messages.
+            No messages loaded. Check the source chat or try earlier messages.
           </p>
         )}
         {messageGroups(lines).map(({ line, row, preview, divider, marker, time }, i) => (
@@ -437,17 +433,16 @@ function Thread({
                   {[preview ? 'Latest preview' : '', time].filter(Boolean).join(' · ')}
                 </small>
               )}
-              {line.image && (
-                <img
-                  className="shared-image"
-                  src={line.image}
-                  referrerPolicy="no-referrer"
-                  alt="Shared post"
-                  onError={(e) => {
-                    e.currentTarget.hidden = true
+              {line.image || line.images?.length ? (
+                <ChatPhotos
+                  line={line}
+                  site={row.site}
+                  loaded={() => {
+                    const el = list.current
+                    if (el && bottom.current && !position.current) el.scrollTop = el.scrollHeight
                   }}
                 />
-              )}
+              ) : null}
               {line.text || line.links?.length ? (
                 <MessageText text={line.text} links={line.links} />
               ) : null}
@@ -456,83 +451,24 @@ function Thread({
         ))}
       </div>
       {tab !== undefined ? (
-        <div className="compose">
-          {adding && (
-            <form
-              className="attach-link"
-              onSubmit={(e) => {
-                e.preventDefault()
-                const post = postFromUrl(String(new FormData(e.currentTarget).get('post')))
-                if (!post) return notify('Paste a direct Instagram, X or YouTube link.')
-                write({
-                  ...drafts,
-                  [recipientId]: [draft.trimEnd(), post.url].filter(Boolean).join(' '),
-                })
-                add(false)
-              }}
-            >
-              <input
-                type="url"
-                aria-label="Post URL"
-                name="post"
-                placeholder="Paste a post link"
-                autoFocus
-                required
-              />
-              <button className="quiet" type="submit">
-                Add to draft
-              </button>
-            </form>
-          )}
-          <div className="row">
-            <Action
-              label={adding ? 'Cancel adding link' : 'Add a post link'}
-              onClick={() => add(!adding)}
-              extra="add-post"
-            >
-              <Plus />
-            </Action>
-            <textarea
-              rows={1}
-              aria-label="Reply draft"
-              placeholder={'Message ' + name + '…'}
-              value={draft}
-              onChange={(e) => write({ ...drafts, [recipientId]: e.target.value })}
-            />
-            {rows.length + unavailable.length > 1 ? (
-              <label className="destinations" title={'Reply via ' + label}>
-                <Brand source={site} />
-                <ChevronDown />
-                <select
-                  aria-label="Reply via"
-                  value={recipientId}
-                  onChange={(event) => choose(event.target.value)}
-                >
-                  {rows.map((r) => (
-                    <option key={identity(r).id} value={identity(r).id} disabled={r.cached}>
-                      {labels[r.site || 'whatsapp']}
-                      {r.cached ? ' · Saved' : ''}
-                    </option>
-                  ))}
-                  {unavailable.map((a) => (
-                    <option key={a.id} disabled>
-                      {labels[a.site]} · Show in source inbox
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <Brand source={site} />
-            )}
-            <Action
-              label={draft.trim() ? 'Copy draft and open ' + label : 'Reply in ' + label}
-              onClick={() => void review(!!draft.trim())}
-            >
-              <Send />
-            </Action>
-          </div>
-          {draft.trim() && <small>Copy your draft, then paste and send in {label}.</small>}
-        </div>
+        <Composer
+          key={recipientId}
+          recipient={recipient}
+          tab={tab}
+          name={name}
+          rows={rows}
+          unavailable={unavailable}
+          choose={choose}
+          proof={responses[recipientId]?.proof}
+          threadKey={responses[recipientId]?.lines[0]?.threadKey}
+          drafts={drafts}
+          write={write}
+          busy={loading || !!live?.scanning}
+          refresh={(id) => {
+            bottom.current = true
+            refresh((old) => ({ ...old, [id]: (old[id] ?? 0) + 1 }))
+          }}
+        />
       ) : (
         <div className="row preview-note">
           <small>

@@ -1563,11 +1563,7 @@ dialog:has(.post-viewer.youtube) {
   width: auto;
   max-width: 100%;
   max-height: min(42dvh, 430px);
-  border-radius: 14px;
-  margin-bottom: 4px;
-}
-.shared-image[hidden] {
-  display: none;
+  border-radius: 9px;
 }
 .thread header h2 {
   text-overflow: ellipsis;
@@ -1626,4 +1622,71 @@ dialog:has(.post-viewer.youtube) {
 }
 .history-control small {
   line-height: 1.4;
+}
+
+.chat-photos {
+  display: grid;
+  gap: 3px;
+  max-width: min(360px, 100%);
+  margin-bottom: 4px;
+}
+.chat-photos button {
+  /* Reserve a target before a lazy remote thumbnail enters the viewport. */
+  min-width: min(108px, 24vw);
+  min-height: 84px;
+  background: var(--raised);
+  padding: 0;
+  cursor: zoom-in;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.chat-photos .shared-image {
+  margin: auto;
+}
+.chat-photos.album {
+  width: min(320px, 52vw);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.album button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.album .shared-image {
+  width: 100%;
+  height: min(156px, 25vw);
+  object-fit: cover;
+}
+.missing-photo {
+  padding: 12px;
+  display: block;
+  color: var(--muted);
+  background: var(--raised);
+  font-size: 13px;
+}
+.photo-viewer {
+  width: fit-content;
+  max-width: 94vw;
+  max-height: 94dvh;
+  border-radius: 10px;
+}
+.photo-viewer::backdrop {
+  background: #090e19cf;
+}
+.photo-viewer .row {
+  padding: 3px 7px;
+}
+.photo-viewer .shared-image {
+  max-width: 92vw;
+  margin: auto;
+  max-height: calc(92dvh - 48px);
+  object-fit: contain;
+  border-radius: 0;
+}
+.compose .icon:disabled {
+  color: var(--muted);
+  opacity: .55;
+  cursor: default;
+}
+.compose .send-status button {
+  color: var(--accent);
+  margin-left: 8px;
 }

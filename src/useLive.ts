@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useState, useMemo, useRef } from 'react'
 import { identity, type Identity } from './people'
-import { messengers, type ChatRow, type LiveState } from './live'
+import { connectorBuild, messengers, type ChatRow, type LiveState } from './live'
 import type { ChatSite } from './direct'
 import { ConnectorRefusal, personal, scanLocal, indexChats } from './personal'
 import { listHistory } from './localHistory'
@@ -36,7 +36,9 @@ export function useLive(inbox: boolean, chatId = '') {
   const searchable = messengers.filter(
     (site) =>
       state?.sources[site]?.status === 'ready' &&
-      (state.build === '0.6.0' || (site === 'whatsapp' && state.build === '0.5.0')),
+      (state.build === connectorBuild ||
+        state.build === '0.6.0' ||
+        (site === 'whatsapp' && state.build === '0.5.0')),
   )
   async function moreChats() {
     if (!inbox || scanInProgress.current || snapshot || document.hidden) return

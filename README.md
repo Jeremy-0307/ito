@@ -33,7 +33,7 @@ The connector finds items in your signed-in tabs. Embeds cannot discover your pe
 
 Open [the inbox](http://127.0.0.1:4197/#messages) with the source tabs in the same Chrome window. Selecting a live conversation can mark all its linked chats read. Ito checks the active chat in each service and saves verified text locally as you read. A chat marked Saved opens a local copy when the live row is unavailable.
 
-Ito Connector 0.6.0 supports these controls for WhatsApp Web, Instagram Direct and X Chat.
+Ito Connector 0.7.0 supports these controls for WhatsApp Web, Instagram Direct and X Chat.
 
 - If a chat is missing, select the sliders beside search, then Find more chats. Ito scrolls through up to 400 titles and previews per connected inbox without opening conversations. Search again after the scan. Repeat the scan after reloading Ito.
 - At the top of a timeline, select Earlier messages to load an older page from each available chat. In a merged conversation, select a service icon next to that button to load only that source. This moves the conversation in the corresponding source tab.
@@ -46,7 +46,13 @@ A linked person appears once in the inbox, with one timeline across their availa
 
 You can link one chat per service for each person. Equal names never link people automatically. Unlinking splits the chats back into separate rows.
 
-Choose the reply service beside the draft. Switching services preserves a separate draft for each while the thread stays open. The reply control copies your draft to the system clipboard and opens the source conversation. Paste, review and send there.
+### Replying and viewing photos
+
+Keep the matching chat open in its source tab with an empty message box. In a merged conversation, choose Reply via beside the draft. Ito keeps a separate draft for each service. The paper plane sends your text to the selected chat only. You can also use Cmd+Enter or Ctrl+Enter. Enter adds a line break. Replies can contain up to 4,000 characters, including links.
+
+If Ito shows “Send unconfirmed,” check the original chat before trying again. Ito keeps the draft and never retries automatically. Saved chats and snapshots are read-only.
+
+Ito shows up to four photos per message when the source page makes them available. Click a photo to enlarge it and use the arrow keys to browse the album. Photos stay in memory while the chat is open. Ito saves text and supported post links in local history. Use the original service to send attachments.
 
 ### Snapshots
 

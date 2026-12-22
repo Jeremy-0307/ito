@@ -1,6 +1,6 @@
 # Ito Connector
 
-The optional connector lets the [localhost web app](../README.md) refresh from normal Chrome tabs in the same window. It has no separate reader interface.
+The optional connector lets the [localhost web app](../README.md) read live posts and chats, display photos and send text replies through your signed-in Chrome tabs in the same window.
 
 ## Setup
 
@@ -9,7 +9,7 @@ The optional connector lets the [localhost web app](../README.md) refresh from n
 3. Start Ito with `npm start` and open [the feed](http://127.0.0.1:4197/#feed). Reload existing Ito tabs once after installing or updating the connector. If you want to keep an existing snapshot while testing, open the feed in a new tab instead.
 4. In the same regular window, keep the sources you want open. Select a service in Ito to find its tab or open it. Sign in directly on the service if necessary. Use Accounts for feed tabs and the sliders beside chat search for inbox tabs. Choosing Open missing feeds or Open missing inboxes opens the missing pages in the background.
 
-To update, run `npm run build:live` and replace the files in the installed folder if it is outside `dist-live`. Select Reload on the Ito Connector card at `chrome://extensions`. Restart the personal server with `npm start` to pick up app changes, then refresh Ito. Open [the inbox](http://127.0.0.1:4197/#messages) and select the sliders beside search. Check for Connector active · 0.6.0 to use discovery and history on all three services.
+To update, run `npm run build:live` and replace the files in the installed folder if it is outside `dist-live`. Select Reload on the Ito Connector card at `chrome://extensions`. Restart the personal server with `npm start` to pick up app changes, then refresh Ito. Open [the inbox](http://127.0.0.1:4197/#messages) and select the sliders beside search. Check for Connector active · 0.7.0 to use text replies and photos on all three services.
 
 | Source | Page that Ito reads |
 | --- | --- |
@@ -31,6 +31,22 @@ Regular refreshes read the visible chat list and the selected conversation witho
 
 Scrolling can only reach messages the service makes available in its web interface. The app does not download full account archives.
 
+## Sending a reply
+
+1. Open a live conversation in Ito. Leave the matching chat open in its source tab. Finish any draft, attachment or quoted reply there first. Saved chats and snapshots are read-only.
+2. In a merged chat, check the service icon beside your draft. Use Reply via to select one destination. Switching services keeps separate drafts. The plus button adds a supported post link. Send attachments through the original service.
+3. Type up to 4,000 characters. Enter adds a line break. Click the paper plane or press Cmd+Enter or Ctrl+Enter to submit the text through the selected service.
+
+Ito checks the selected chat and the empty message box before inserting text. WhatsApp requires the title and a matching visible message ID. Instagram and X require the chat title and thread path. The connector checks the recipient and inserted text again before it clicks Send in the source tab. If the check fails, inspect that tab for a draft.
+
+“Submitted” means the source message box cleared and a new outgoing message with the same text appeared. Delivery and read status depend on the service. If you see “Send unconfirmed,” check the original conversation for the message or a draft. Ito keeps your text and never retries automatically. Select I checked to unlock the draft. Send again only if needed.
+
+## Viewing photos
+
+Click a photo to enlarge it. Use the arrow keys to move through an album and Escape to close the viewer. Ito can show up to four visible photos per message. Photos marked as hidden, blurred or view-once are skipped. If an image is missing or expired, check the source chat.
+
+For images the service renders from local browser data, the connector creates a JPEG preview in memory. It limits each encoded preview to 350 KB and the combined photo data and URLs to 3 MB per page, starting with the newest messages. Remote images load from the service’s media servers. These limits apply to the data the connector passes to Ito.
+
 ## Privacy and scope
 
 The extension requests scripting access and host permissions for the four listed sites. The service worker accepts messages only from the active, top-level Ito page at `http://127.0.0.1:4197/` in a regular Chrome window. Use this port only for the trusted Ito build. Chrome's manifest match pattern covers the loopback host. The worker also checks the exact port, page and requested action. It does not grant access to development on port 5173.
@@ -39,13 +55,11 @@ Feed requests read up to 50 loaded posts per source. Inbox requests read visible
 
 For an open chat, the reader also checks message cards for direct links to Instagram, X or YouTube posts. It skips hidden and quoted links. The reader never opens those links. Selecting a shared post in Ito requests the provider's embedded page.
 
-The reply control copies the draft to the system clipboard and opens the matching chat for review. The user pastes and sends in the original service. The connector has no send command.
-
-The connector sends results directly to the Ito tab using browser messaging. It does not copy account cookies or passwords. Displayed images, including shared Instagram thumbnails, can make requests to the services' media servers.
+The connector exchanges results and replies directly with the Ito tab using browser messaging. It does not copy account cookies or passwords. Sending a reply uses the selected service’s own message box and leaves the clipboard alone.
 
 ## Saved chat history
 
-When you open a live conversation, Ito can save up to 2,500 messages per verified source thread in IndexedDB at `http://127.0.0.1:4197`. Records include the chat title and preview, service and thread identifiers, message IDs when available, text, sender information, timestamps and canonical links to supported posts. The saved history excludes media files and temporary image URLs. Some other links may be omitted. The browser profile holds this data without application-level encryption.
+When you open a live conversation, Ito can save up to 2,500 messages per verified source thread in IndexedDB at `http://127.0.0.1:4197`. Records include the chat title and preview, service and thread identifiers, message IDs when available, text, sender information, timestamps and canonical links to supported posts. Photos stay in memory while the conversation is open. Ito excludes image data, temporary media URLs and photo-only messages from saved history. It can still save a caption. Some other links may be omitted. The browser profile holds this data without application-level encryption.
 
 Ito uses thread identifiers to match later reads. When WhatsApp exposes only message IDs, Ito looks for IDs shared by the two sets of messages. A matching display name alone cannot join saved text to a live chat. If the source shows a different set of messages with no shared IDs, past text may be missing. A Saved row lets you read a local copy when the live row is unavailable.
 

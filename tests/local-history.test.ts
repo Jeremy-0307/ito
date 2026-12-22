@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { createStore, entries } from 'idb-keyval'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -20,6 +21,9 @@ const row: ChatRow = {
 }
 const msg = (id: string, threadKey = key): Line => ({ id, threadKey, text: id, outgoing: false })
 const raw = (text: string): Line => ({ text, outgoing: false })
+const pixels = 'data:image/jpeg;base64,/9j/2Q=='
+const photoUrl = 'https://pbs.twimg.com/media/picture?token=temporary'
+const disk = () => entries(createStore('ito-history-v1', 'threads'))
 
 test('history matches overlapping windows in both directions, preserving repeated replies', () => {
   const older = ['one', 'ok', 'ok'].map(raw)
@@ -216,6 +220,143 @@ test('X backfill and refresh use IDs, preserve identical messages and reject a c
   assert.deepEqual(await loadHistory(x), [a, b, edit, d])
   await assert.rejects(saveHistory(x, [msg('a', '/i/chat/11-33')], 'earlier'))
   assert.deepEqual(await loadHistory(x), [a, b, edit, d])
+})
+
+test('X keeps photos and albums through paging and refresh only on the verified route', async () => {
+  await clearHistory()
+  const path = '/i/chat/11-22'
+  const x: ChatRow = { ...row, site: 'x', path }
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => msg(id, path))
+  const photo = { ...msg('image-only', path), text: '', image: pixels }
+  const album = { ...b, image: photoUrl, images: [photoUrl, pixels] }
+  const first = await saveHistory(x, [album, photo, c])
+  const earlier = await saveHistory(x, [a, b], 'earlier', first)
+  assert.deepEqual(earlier, [a, album, photo, c])
+  const refresh = await saveHistory(x, [c, d], 'refresh', earlier)
+  assert.deepEqual(refresh, [a, album, photo, c, d])
+  const newer = { ...photo, image: photoUrl }
+  const before = await disk()
+  assert.deepEqual(
+    await saveHistory({ ...x, preview: 'image-only' }, [newer], 'refresh', refresh),
+    [a, album, newer, c, d],
+  )
+  assert.deepEqual(await disk(), before)
+  assert.doesNotMatch(JSON.stringify(before), /image-only|data:|9j|twimg|temporary/)
+  assert.deepEqual(await loadHistory(x), [a, b, c, d])
+  assert.deepEqual(await saveHistory(x, [c, d]), [a, b, c, d])
+  const other = '/i/chat/11-33'
+  const changed = msg('b', other)
+  assert.deepEqual(await saveHistory({ ...x, path: other }, [changed], 'refresh', refresh), [
+    changed,
+  ])
+  await assert.rejects(saveHistory(x, [changed], 'refresh', refresh))
+})
+
+test('a stale photo window cannot revert a text edit saved in another tab', async () => {
+  await clearHistory()
+  const path = '/i/chat/11-22'
+  const x: ChatRow = { ...row, site: 'x', path }
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => msg(id, path))
+  const edit = { ...a, text: 'edited' }
+  const photo = { ...msg('p', path), text: '', image: photoUrl }
+  const previous = await saveHistory(x, [a, photo, b])
+  await saveHistory(x, [edit, b])
+  const refreshed = await saveHistory(x, [b, c], 'refresh', previous)
+  assert.deepEqual(refreshed, [edit, photo, b, c])
+  assert.deepEqual(await loadHistory(x), [edit, b, c])
+})
+
+test('media URLs repeated in message fields leave no photo-only record after sanitizing', async () => {
+  await clearHistory()
+  const photo = {
+    ...msg('private-id'),
+    image: pixels,
+    text: pixels + ' ' + photoUrl,
+    links: [pixels, photoUrl],
+  }
+  const caption = { ...msg(pixels), image: pixels, text: 'caption' }
+  const previous = await saveHistory(row, [photo, caption])
+  const before = await disk()
+  assert.doesNotMatch(JSON.stringify(before), /private-id|twimg|temporary|data:|9j/)
+  assert.deepEqual(await loadHistory(row, key), [{ ...raw('caption'), threadKey: key }])
+  await saveHistory({ ...row, preview: 'unrelated' }, [photo], 'refresh', previous)
+  assert.deepEqual(await disk(), before)
+})
+
+test('a WhatsApp peer can page through photos without saving a directory entry or pixels', async () => {
+  await clearHistory()
+  const photo = (id: string) => ({ ...msg(id), image: pixels, text: '' })
+  const first = await saveHistory(row, [photo('p'), photo('q')])
+  const earlier = await saveHistory(row, [photo('o'), photo('p')], 'earlier', first)
+  assert.deepEqual(earlier, [photo('o'), photo('p'), photo('q')])
+  assert.deepEqual(await disk(), [])
+  const latest = await saveHistory(row, [msg('text')], 'refresh', earlier)
+  assert.deepEqual(latest, [...earlier, msg('text')])
+  assert.deepEqual(await loadHistory(row, key), [msg('text')])
+  const different = msg('text', 'whatsapp/another@test')
+  assert.deepEqual(await saveHistory(row, [different], 'refresh', latest), [different])
+})
+
+test('overlapping opaque WhatsApp photo IDs bridge pages only in the open chat', async () => {
+  await clearHistory()
+  const item = (text: string) => ({ ...raw(text), id: text.padStart(22, '0') })
+  const photo = (id: string) => ({ ...item(id), text: '', image: pixels, author: 'private-author' })
+  const p = photo('image-one'),
+    q = photo('image-two'),
+    r = photo('image-three')
+  const a = item('first'),
+    b = item('second'),
+    c = item('third')
+  const ids = (lines: Line[]) => lines.map((m) => m.id)
+  const first = await saveHistory(row, [p, q])
+  assert.deepEqual(await disk(), [])
+  const next = await saveHistory(row, [q, b], 'refresh', first)
+  assert.deepEqual(ids(next), ids([p, q, b]))
+  const before = await disk()
+  const more = await saveHistory(row, [r, p], 'earlier', next)
+  assert.deepEqual(ids(more), ids([r, p, q, b]))
+  assert.deepEqual(await disk(), before)
+  const earlier = await saveHistory(row, [a, r], 'earlier', more)
+  const all = await saveHistory(row, [b, c], 'refresh', earlier)
+  assert.deepEqual(ids(all), ids([a, r, p, q, b, c]))
+  assert.equal(all.filter((m) => m.image === pixels).length, 3)
+  assert.ok(all.every((m) => m.threadKey === first[0].threadKey))
+  assert.deepEqual(ids(await loadHistory(row, all[0].threadKey)), ids([a, b, c]))
+  assert.doesNotMatch(JSON.stringify(await disk()), /image-|data:|9j|private-author/)
+  const other = item('unrelated')
+  const separate = await saveHistory(row, [other], 'refresh', all)
+  assert.deepEqual(ids(separate), [other.id])
+  await assert.rejects(saveHistory(row, [r, other], 'earlier', all))
+  assert.deepEqual(ids(await saveHistory(row, [p])), [p.id])
+})
+
+test('a photo-only WhatsApp window can reconnect with older saved texts by exact ID', async () => {
+  await clearHistory()
+  const a = { ...raw('first'), id: '1111111111111111' }
+  const b = { ...raw('second'), id: '2222222222222222' }
+  const p = { ...raw(''), id: '3333333333333333', image: pixels }
+  const q = { ...raw(''), id: '4444444444444444', image: pixels }
+  const saved = await saveHistory(row, [a, b])
+  const live = await saveHistory(row, [p, q])
+  const earlier = await saveHistory(row, [b, p], 'earlier', live)
+  assert.deepEqual(
+    earlier.map((m) => m.id),
+    [a.id, b.id, p.id, q.id],
+  )
+  assert.ok(earlier.every((m) => m.threadKey === saved[0].threadKey))
+  assert.deepEqual(await loadHistory(row, saved[0].threadKey), saved)
+  assert.equal((await listHistory()).length, 1)
+})
+
+test('ID-less albums with the same first image remain distinct during a live read', async () => {
+  await clearHistory()
+  const first = { ...ig(''), image: pixels, images: [pixels, photoUrl] }
+  const second = { ...first, images: [pixels, photoUrl.replace('picture', 'another')] }
+  const previous = await saveHistory(direct, [first])
+  const refresh = await saveHistory(direct, [second], 'refresh', previous)
+  assert.deepEqual(refresh, [first, second])
+  assert.deepEqual(await saveHistory(direct, [second], 'refresh', refresh), refresh)
+  assert.deepEqual(await disk(), [])
 })
 
 const card = (image: string, text = image): Line => ({

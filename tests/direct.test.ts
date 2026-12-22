@@ -170,6 +170,190 @@ test('Instagram shared cards use only large, visible service thumbnails', async 
   await window.close()
 })
 
+test('Instagram reads unlinked photos and captions, omitting protected and unrelated images', async () => {
+  const cdn = 'https://scontent.cdninstagram.com/'
+  const { window, document, run } = fixture(
+    'https://www.instagram.com/direct/t/thread/',
+    `<main><h2>Contact</h2><div role="group">
+      <div role="article" data-item-id="one"><div role="button"><div>
+        <img data-right src="${cdn}photo?token=1">
+      </div></div></div>
+      <div role="article" data-message-id="two">
+        <img alt="Contact's profile picture" src="${cdn}profile">
+        <div data-testid="quoted-message"><img src="${cdn}quoted"><span dir="auto">Quote</span></div>
+        <div style="filter:blur(12px)"><img src="${cdn}blurred"></div>
+        <img id="small" src="${cdn}small">
+        <img src="https://images.fbcdn.net/attachment"><span dir="auto">Caption</span>
+      </div>
+      <div role="article"><div aria-label="View once"><img src="${cdn}once"></div></div>
+      <div role="article"><div data-testid="media-spoiler"></div><img src="${cdn}sensitive"></div>
+      <div role="article"><img src="https://scontent.cdninstagram.com.evil.example/other"></div>
+      <div role="article"><img src="https://username@scontent.cdninstagram.com/private"></div>
+      <div role="article" contenteditable="true"><img src="${cdn}draft"></div>
+    </div></main>`,
+  )
+  document.querySelector('#small')!.getBoundingClientRect = () => new window.DOMRect(0, 0, 42, 42)
+  const lines = run(selectedThread, 'instagram', { name: 'Contact' })
+  assert.equal(lines.length, 2)
+  assert.equal(lines[0].id, 'one')
+  assert.equal(lines[0].text, '')
+  assert.equal(lines[0].outgoing, true)
+  assert.equal(lines[0].image, cdn + 'photo?token=1')
+  assert.equal(lines[1].id, 'two')
+  assert.equal(lines[1].text, 'Caption')
+  assert.equal(lines[1].image, 'https://images.fbcdn.net/attachment')
+  assert.equal(lines[1].images, undefined)
+  await window.close()
+})
+
+test('X Chat keeps an image grid on its original post and a photo beside its caption once', async () => {
+  const cdn = 'https://pbs.twimg.com/media/'
+  const { window, document, run } = fixture('https://x.com/i/chat/1-2', '<main><div></div></main>')
+  const root = document.querySelector('main div')!.attachShadow({ mode: 'open' })
+  root.innerHTML = `<div role="listbox"><div><a role="option" href="/i/chat/1-2"></a><div>Contact</div></div></div>
+    <div role="log"><div data-testid="message-group">
+      <div data-testid="message-1"><span>Contact</span><span>12:06</span>
+        <a href="/news/status/42?s=ignored"><div data-testid="post-media-grid">
+          <div role="button"><img src="${cdn}a"></div>
+          <div role="button"><img src="${cdn}b"></div>
+          <img src="${cdn}b">
+        </div></a>
+      </div>
+      <div data-testid="message-2">
+        <div data-testid="message-image-2"><img src="${cdn}captioned"></div>
+        <div data-testid="message-text-2">Look</div>
+      </div>
+      <div data-testid="message-3"><div role="button"><img src="${cdn}photo"></div></div>
+      <div data-testid="message-4"><img src="https://pbs.twimg.com/profile_images/hidden"></div>
+      <div data-testid="message-5"><img src="https://images.cdninstagram.com/wrong-site"></div>
+      <img src="${cdn}outside">
+    </div></div>`
+  const lines = run(selectedThread, 'x', { name: 'Contact', path: '/i/chat/1-2' })
+  assert.equal(lines.length, 3)
+  assert.equal(lines[0].time, '12:06')
+  assert.equal(lines[0].id, 'message-1')
+  assert.deepEqual([...lines[0].links], ['https://x.com/news/status/42'])
+  assert.equal(lines[0].image, cdn + 'a')
+  assert.deepEqual([...lines[0].images], [cdn + 'a', cdn + 'b'])
+  assert.equal(lines[1].id, 'message-2')
+  assert.equal(lines[1].text, 'Look')
+  assert.equal(lines[1].image, cdn + 'captioned')
+  assert.equal(lines[2].text, '')
+  assert.equal(lines[2].image, cdn + 'photo')
+  await window.close()
+})
+
+test('WhatsApp reads a sibling image with its caption and an image-only row without a text block', async () => {
+  const cdn = 'https://media.cdn.whatsapp.net/'
+  const { window, run } = fixture(
+    'https://web.whatsapp.com/',
+    `<div id="main"><header><span title="Contact">Contact</span></header>
+      <div data-testid="conversation-panel-messages">
+        <div role="row" data-id="false_contact@test_1"><div class="message-in">
+          <img src="${cdn}photo"><div data-pre-plain-text="[15:33] Contact: ">
+            <span class="selectable-text">Caption</span>
+          </div>
+        </div></div>
+        <div role="row"><div class="message-out" data-id="true_contact@test_2">
+          <img src="${cdn}photo2"><span data-testid="msg-meta">15:34</span>
+        </div></div>
+        <div role="row"><span data-icon="view-once-image"></span><img src="${cdn}once"></div>
+        <div role="row"><div data-testid="quoted-message"><img src="${cdn}quoted"></div></div>
+        <div role="row"><img class="emoji" src="${cdn}emoji"></div>
+      </div>
+      <footer><img src="${cdn}draft"></footer>
+    </div>`,
+  )
+  assert.equal(run(selectedThread, 'whatsapp', { name: 'Another' }), null)
+  const lines = run(selectedThread, 'whatsapp', { name: 'Contact' })
+  assert.equal(lines.length, 2)
+  assert.equal(lines[0].id, 'false_contact@test_1')
+  assert.equal(lines[0].text, 'Caption')
+  assert.equal(lines[0].image, cdn + 'photo')
+  assert.equal(lines[0].author, 'Contact')
+  assert.equal(lines[1].id, 'true_contact@test_2')
+  assert.equal(lines[1].threadKey, 'whatsapp/contact@test')
+  assert.equal(lines[1].text, '')
+  assert.equal(lines[1].time, '15:34')
+  assert.equal(lines[1].outgoing, true)
+  assert.equal(lines[1].image, cdn + 'photo2')
+  await window.close()
+})
+
+test('local photos use only already-rendered pixels, bounded JPEGs and a per-page size budget', async () => {
+  const blob = 'blob:https://web.whatsapp.com/'
+  const row = (src: string, caption = '') => `<div class="message-in">
+    <img src="${src}"><span class="selectable-text">${caption}</span></div>`
+  const { window, document, run } = fixture(
+    'https://web.whatsapp.com/',
+    `<div id="main"><header><span title="Contact">Contact</span></header>
+      ${Array.from({ length: 16 }, (_, i) => row(blob + i)).join('')}
+      ${row(blob + 'tainted', 'Caption survives')}
+      ${row(blob + 'loading')}
+      ${row(blob + 'oversize')}
+      ${row('blob:https://outside.example/test')}
+      ${row('data:image/svg+xml;base64,PHN2Zz4=')}
+      ${row('data:image/png;base64,AA==')}
+    </div>`,
+  )
+  for (const img of document.querySelectorAll('img')) {
+    Object.defineProperties(img, {
+      complete: { value: !img.src.endsWith('loading') },
+      naturalWidth: { value: 2048 },
+      naturalHeight: { value: 1024 },
+    })
+  }
+  const drawn: string[] = []
+  const jpeg = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(245000)
+  Object.assign(window.HTMLCanvasElement.prototype, {
+    getContext: () => ({
+      drawImage(img: { src: string }, _x: number, _y: number, width: number, height: number) {
+        drawn.push(img.src)
+        if (img.src.endsWith('tainted')) throw Error('Drawing disallowed')
+        assert.ok(width <= 1024 && height === width / 2)
+      },
+    }),
+    toDataURL: () => (drawn.at(-1)?.endsWith('oversize') ? jpeg + 'B'.repeat(120000) : jpeg),
+  })
+  const lines = run(selectedThread, 'whatsapp', { name: 'Contact' })
+  assert.ok(lines.length > 2 && lines.length < 17)
+  assert.equal(lines.at(-1).image, jpeg)
+  assert.equal(lines.at(-2).text, 'Caption survives')
+  assert.equal(lines.at(-2).image, undefined)
+  assert.equal(drawn.filter((src) => src.endsWith('oversize')).length, 2)
+  assert.ok(drawn.every((src) => src.startsWith(blob) || src === 'data:image/png;base64,AA=='))
+  assert.ok(!drawn.some((src) => src.endsWith('loading')))
+  const json = JSON.stringify(lines)
+  assert.ok(json.length < 3_000_000)
+  assert.doesNotMatch(json, /blob:|image\/png|image\/svg|outside.example/)
+  await window.close()
+})
+
+test('WhatsApp image-only history keeps stable IDs and rejects images from another chat', async () => {
+  const row = (
+    id: string,
+    peer = 'contact',
+  ) => `<div class="message-in" data-id="false_${peer}@test_${id}">
+    <div role="row"><img src="https://media.cdn.whatsapp.net/${id}"></div>
+  </div>`
+  const { window, document, run } = fixture(
+    'https://web.whatsapp.com/',
+    `<div id="main"><header><span title="Contact">Contact</span></header>
+      <div data-testid="conversation-panel-messages">${row('one')}${row('two')}</div>
+    </div>`,
+  )
+  const target = { name: 'Contact', older: true, before: 'false_contact@test_two' }
+  const lines = await run(selectedThread, 'whatsapp', target)
+  assert.equal(lines.length, 2)
+  assert.equal(lines[0].id, 'false_contact@test_one')
+  assert.equal(lines[0].image, 'https://media.cdn.whatsapp.net/one')
+  document
+    .querySelector('[data-testid=conversation-panel-messages]')!
+    .insertAdjacentHTML('afterbegin', row('other', 'elsewhere'))
+  assert.equal(await run(selectedThread, 'whatsapp', target), null)
+  await window.close()
+})
+
 test('WhatsApp includes replies once even when a quote precedes each reply', async () => {
   const { window, run } = fixture(
     'https://web.whatsapp.com/',

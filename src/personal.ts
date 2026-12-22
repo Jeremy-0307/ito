@@ -1,6 +1,7 @@
 import type { ChatSite, ChatTarget, ChatRow, Line } from './direct'
 import { connectorId } from './connectorId'
-import type { LiveState, Platform } from './live'
+import type { LiveState, Platform, ReplyProof } from './live'
+import type { SendStatus } from './send'
 
 export const personal = import.meta.env.PROD && location.origin === 'http://127.0.0.1:4197'
 
@@ -51,6 +52,12 @@ function requestConnector<T>(request: object): Promise<T> {
 export const scanLocal = (inbox: boolean) => requestConnector<LiveState>({ action: 'read', inbox })
 export const openLocal = (site: Platform, chat?: ChatTarget) =>
   requestConnector<boolean>({ action: 'open', site, chat })
+
+export const checkComposer = (site: ChatSite, chat: ChatTarget, proof: ReplyProof) =>
+  requestConnector<SendStatus>({ action: 'check-composer', site, chat, ...proof })
+
+export const sendText = (site: ChatSite, chat: ChatTarget, proof: ReplyProof, text: string) =>
+  requestConnector<SendStatus>({ action: 'send-text', site, chat, ...proof, text })
 
 export const readThread = (site: ChatSite, chat: ChatTarget, select: boolean, indexed = false) =>
   requestConnector<Line[] | null>({

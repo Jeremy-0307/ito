@@ -156,7 +156,7 @@ const other = await new Promise((resolve) =>
 assert.equal(other.value.library.entries.length, 0)
 assert.equal(calls.length, 0)
 // Only an active inbox may page an already-selected thread.
-assert.equal(manifest.version, '0.6.0')
+assert.equal(manifest.version, '0.7.0')
 const historyRequest = {
   action: 'older-thread',
   site: 'whatsapp',
@@ -284,12 +284,110 @@ for (const [request, element, site] of [
   element.firstElementChild.remove()
 }
 assert.deepEqual([igScrolls(), xScrolls()], [1, 1])
+// All three service editors are in-memory DOMs. Only a synthetic provider
+// can receive the outgoing text in this compiled app test.
+const sent = []
+const mocks = [
+  [
+    3,
+    panel,
+    '<footer><div role="textbox" data-testid="conversation-compose-box-input" contenteditable="true"></div></footer>',
+    '<div class="message-out" data-id="true_fixture@test_3"><div data-pre-plain-text="[10:47] You: "><span class="selectable-text" data-out></span></div></div>',
+  ],
+  [
+    4,
+    igPanel,
+    '<footer><div><div role="textbox" aria-placeholder="Message" contenteditable="true"></div></div></footer>',
+    '<div role="article"><span dir="auto" data-out></span></div>',
+  ],
+  [
+    5,
+    xPanel,
+    '<footer><form data-testid="dm-composer-form"><textarea data-testid="dm-composer-textarea"></textarea></form></footer>',
+    '<div data-testid="message-next"><div data-testid="message-text-next" data-out></div></div>',
+  ],
+]
+for (const [tab, log, html, bubble] of mocks) {
+  const win = source[tab]
+  const doc = win.document
+  doc.querySelector(tab === 3 ? '#main' : 'main').insertAdjacentHTML('beforeend', html)
+  const bar = doc.querySelector('footer')
+  const editor = bar.querySelector('[role=textbox],textarea')
+  doc.execCommand = (action, _, value) => {
+    assert.equal(action, 'insertText')
+    editor.textContent = value
+    editor.dispatchEvent(new win.Event('input', { bubbles: true }))
+    return true
+  }
+  editor.addEventListener('input', () => {
+    const value = tab === 5 ? editor.value : editor.textContent
+    const btn = doc.createElement('button')
+    btn.textContent = 'Send'
+    btn.addEventListener('click', () => {
+      sent.push([tab, value])
+      if (tab === 5) editor.value = ''
+      else editor.replaceChildren()
+      btn.remove()
+      log.insertAdjacentHTML('beforeend', bubble)
+      const body = log.querySelector('[data-out]')
+      body.textContent = value
+      body.getBoundingClientRect = () => new win.DOMRect(145, 10, 40, 20)
+    })
+    bar.append(btn)
+  })
+}
+igPanel.querySelector('a img').src = 'https://scontent.cdninstagram.com/one.jpg'
+igPanel
+  .querySelector('a')
+  .insertAdjacentHTML('beforeend', '<img src="https://scontent.cdninstagram.com/two.jpg">')
+const sendRequest = (patch, from = inboxSender) =>
+  new Promise((resolve) =>
+    external(
+      {
+        action: 'send-text',
+        site: 'whatsapp',
+        chat: { name: 'Contact', tab: 3 },
+        anchor: 'false_fixture@test_2',
+        text: 'Hello',
+        ...patch,
+      },
+      from,
+      resolve,
+    ),
+  )
+for (const patch of [
+  { text: '' },
+  { text: null },
+  { text: 'x'.repeat(4001) },
+  { text: '\0' },
+  { anchor: undefined },
+  { action: 'check-composer' },
+  { ...igPage, threadKey: '/direct/inbox/', anchor: undefined },
+  { ...xPage, threadKey: '/i/chat/other', anchor: undefined },
+])
+  assert.equal((await sendRequest(patch)).ok, false)
+assert.equal((await sendRequest({}, sender())).ok, false)
+assert.equal((await sendRequest({}, otherWindow)).value, 'wrong-chat')
+assert.equal((await sendRequest({ anchor: 'another' })).value, 'wrong-chat')
+assert.equal(
+  (await sendRequest({ ...igPage, anchor: undefined, threadKey: '/direct/t/other' })).value,
+  'wrong-chat',
+)
+assert.equal(
+  (await sendRequest({ ...xPage, anchor: undefined, chat: { ...xPage.chat, name: 'Other' } }))
+    .value,
+  'wrong-chat',
+)
+assert.deepEqual(sent, [])
+let loseReply = false
+
 calls.length = 0
 const requests = []
 globalThis.chrome = {
   runtime: {
     sendMessage(id, data, respond) {
       assert.equal(id, connectorId)
+      if (loseReply && data.action === 'send-text') return respond(undefined)
       if (['index-chats', 'older-thread'].includes(data.action))
         requests.push(structuredClone(data))
       external(data, sender(), (reply) => respond(structuredClone(reply)))
@@ -393,6 +491,20 @@ try {
   assert.equal(rows()[0].querySelectorAll('.brand').length, 1)
   assert.equal(document.querySelectorAll('.thread header .brand').length, 0)
   assert.equal(frame(), null)
+  const gallery = document.querySelector('.bubble .album')
+  assert.equal(gallery.querySelectorAll('img').length, 2)
+  gallery.querySelector('button').click()
+  await wait(
+    () => document.querySelector('dialog.photo-viewer[open] img')?.src.endsWith('/one.jpg'),
+    'enlarge an image',
+  )
+  document.querySelector('button[aria-label="Next photo"]').click()
+  await wait(
+    () => document.querySelector('dialog.photo-viewer img')?.src.endsWith('/two.jpg'),
+    'page within an album',
+  )
+  document.querySelector('button[aria-label="Close photo"]').click()
+  await wait(() => !document.querySelector('dialog'), 'close album')
   document.querySelector('.bubble .shared-post').click()
   await wait(frame, 'open a shared card from the merged chat')
   assert.equal(frame().src, 'https://www.instagram.com/reel/AbC/embed/captioned/')
@@ -539,6 +651,73 @@ try {
   ])
   assert.equal(document.querySelector('article'), null)
   assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('Private'), false)
+  // Re-link WhatsApp to the merged thread and submit through each provider.
+  document.querySelector('.thread header button[aria-haspopup]').click()
+  const whatsappChoice = () => document.querySelector('.choices button:has(.brand[title=WhatsApp])')
+  await wait(whatsappChoice, 'show WhatsApp choice')
+  whatsappChoice().click()
+  await wait(
+    () => document.querySelectorAll('.destinations option').length === 3,
+    'choose from three reply routes',
+  )
+  const sendButton = () => document.querySelector('.compose button[aria-label^="Send via"]')
+  const draft = () => document.querySelector('.compose textarea')
+  const type = (value) => {
+    Object.getOwnPropertyDescriptor(app.HTMLTextAreaElement.prototype, 'value').set.call(
+      draft(),
+      value,
+    )
+    draft().dispatchEvent(new app.Event('input', { bubbles: true }))
+  }
+  async function selectRoute(label) {
+    const menu = document.querySelector('select[aria-label="Reply via"]')
+    menu.value = [...menu.options].find((o) => o.textContent === label).value
+    menu.dispatchEvent(new app.Event('change', { bubbles: true }))
+    await wait(
+      () => sendButton()?.title === 'Send via ' + label + ' · ⌘ Enter',
+      'verified composer ' + label,
+    )
+  }
+  function pressSend() {
+    const event = new app.MouseEvent('click', { bubbles: true })
+    // Simulate trusted input solely in the isolated browser fixture.
+    Object.defineProperty(event, 'isTrusted', { value: true })
+    sendButton().dispatchEvent(event)
+  }
+  assert.deepEqual(sent, [])
+  await selectRoute('Instagram')
+  type('A separate draft')
+  await selectRoute('WhatsApp Web')
+  assert.equal(draft().value, '')
+  for (const [idx, label] of ['WhatsApp Web', 'Instagram', 'Twitter (X)'].entries()) {
+    await selectRoute(label)
+    if (idx === 1) assert.equal(draft().value, 'A separate draft')
+    const text = 'Send through ' + label
+    type(text)
+    await wait(() => !sendButton().disabled, 'allow a verified send')
+    sendButton().click()
+    assert.equal(sent.length, idx)
+    pressSend()
+    pressSend()
+    await wait(
+      () => draft().value === '' && texts().includes(text),
+      'reflect single submission in merged timeline ' + label,
+    )
+    assert.equal(sent.length, idx + 1)
+    assert.deepEqual(sent[idx], [idx + 3, text])
+  }
+  loseReply = true
+  type('Keep on timeout')
+  await wait(() => !sendButton().disabled, 'allow next draft')
+  pressSend()
+  await wait(
+    () => document.querySelector('.send-status')?.textContent.includes('unconfirmed'),
+    'surface uncertain send',
+  )
+  assert.equal(draft().value, 'Keep on timeout')
+  assert.equal(sendButton().disabled, true)
+  assert.equal(sent.length, 3)
+  assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('Keep on timeout'), false)
   app.location.hash = '#saved'
   await wait(
     () => document.querySelector('article')?.textContent.includes('Caption'),
@@ -546,7 +725,7 @@ try {
   )
   assert.equal(document.body.innerText.includes('Private'), false)
   console.log(
-    'Compiled connector and localhost UI passed feed, bookmark, merged inbox, discovery and paging checks.',
+    'Compiled connector and localhost UI passed feed, bookmark, merged inbox, discovery, paging, photo viewer and sending checks.',
   )
 } finally {
   Object.defineProperty(document, 'hidden', { value: true })

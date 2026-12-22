@@ -24,6 +24,8 @@ export type Line = {
   author?: string
   links?: string[]
   image?: string
+  /** For albums this also includes the cover stored in image. */
+  images?: string[]
 }
 
 // Chrome injects just this function. Limit both reading and selection to the
@@ -138,22 +140,124 @@ export function selectedThread(
   let xLog: HTMLElement | null = null
   const lines: Line[] = []
   const text = (e?: HTMLElement | null) => e?.innerText?.trim() ?? ''
+  const excluded =
+    '[hidden],[inert],[aria-hidden=true],[role=dialog],[role=textbox],[contenteditable=true],blockquote,' +
+    '[data-testid*="quoted" i],[data-testid*="reply-preview" i],[data-testid*="composer" i]'
+  const visible = (node: Element) =>
+    !node.closest(excluded) && node.checkVisibility?.({ visibilityProperty: true }) !== false
+
+  // Source tabs can render private attachments from object URLs that have
+  // no meaning in Ito. Read pixels only from an already displayed image.
+  type Photo = { src: string; img: HTMLImageElement }
+  const photos = new WeakMap<Line, Photo[]>()
+  const protectedMedia =
+    '[data-testid*="view-once" i],[data-icon*="view-once" i],[data-testid*="ephemeral" i],' +
+    '[data-testid*="spoiler" i],[class*="spoiler" i],[aria-label*="spoiler" i],' +
+    '[aria-label*="view once" i],[aria-label*="una sola vez" i],[data-testid*="sensitive" i],' +
+    '[aria-label*="sensitive content" i],[aria-label*="contenido delicado" i]'
+  const decoration =
+    '[data-testid*="avatar" i],[data-testid*="emoji" i],[data-testid*="reaction" i],' +
+    '[class*="emoji" i],[class*="avatar" i],[alt*="profile picture" i],[alt*="profile photo" i],' +
+    '[alt*="foto de perfil" i],[alt*="avatar" i]'
+  function photosIn(root: Element) {
+    const found: Photo[] = []
+    const images = root.querySelectorAll('img')
+    if (!images.length || root.closest(protectedMedia) || root.querySelector(protectedMedia))
+      return found
+    for (const img of images) {
+      const src = img.currentSrc || img.src
+      if (!src || !visible(img) || img.closest(decoration) || found.some((p) => p.src === src))
+        continue
+      const box = img.getBoundingClientRect()
+      if (Math.min(box.width, box.height) < 72 || Math.max(box.width, box.height) < 100) continue
+      let masked = false
+      for (let el: Element | null = img; el; el = el.parentElement) {
+        const style = window.getComputedStyle(el)
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          style.opacity === '0' ||
+          style.filter?.includes('blur(')
+        ) {
+          masked = true
+          break
+        }
+        if (el === root) break
+      }
+      if (masked || img.checkVisibility?.({ opacityProperty: true }) === false) continue
+      if (
+        src.startsWith('blob:' + origin + '/') ||
+        /^data:image\/(?:jpeg|png|webp|gif|avif);base64,/i.test(src)
+      ) {
+        if (!img.complete || !img.naturalWidth || !img.naturalHeight) continue
+      } else {
+        if (src.length > 8192) continue
+        const trusted = wa
+          ? /^https:\/\/[\w.-]+\.cdn\.whatsapp\.net\//.test(src)
+          : site === 'instagram'
+            ? /^https:\/\/[\w.-]+\.(?:cdninstagram\.com|fbcdn\.net)\//.test(src)
+            : /^https:\/\/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(
+                src,
+              )
+        if (!trusted) continue
+      }
+      found.push({ img, src })
+      if (found.length === 4) break
+    }
+    return found
+  }
+
+  function toJpeg(img: HTMLImageElement, limit: number) {
+    try {
+      const canvas = document.createElement('canvas')
+      const context = canvas.getContext('2d')
+      if (!context) return
+      for (const size of [1024, 512]) {
+        const scale = Math.min(1, size / Math.max(img.naturalWidth, img.naturalHeight))
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+        context.drawImage(img, 0, 0, canvas.width, canvas.height)
+        const jpeg = canvas.toDataURL('image/jpeg', 0.8)
+        if (
+          jpeg.length <= Math.min(350_000, limit) &&
+          /^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(jpeg)
+        )
+          return jpeg
+      }
+    } catch {
+      // The image may have been revoked or drawing blocked by the browser.
+    }
+  }
+
+  // Encode only the page we return, never intermediate virtual scrolls.
+  // Cap both an individual JPEG and the total message sent through Chrome.
+  function withPhotos(page: Line[]) {
+    let remaining = 3_000_000
+    for (let i = page.length - 1; i >= 0 && remaining > 0; i--) {
+      const line = page[i]
+      const album = photos.get(line)
+      if (!album) continue
+      const images: string[] = []
+      for (const { img, src } of album) {
+        const copies = album.length > 1 && !images.length ? 2 : 1
+        const budget = remaining / copies
+        const image = src.startsWith('https://') ? src : toJpeg(img, budget)
+        if (!image || image.length > budget) continue
+        images.push(image)
+        remaining -= copies * image.length
+      }
+      if (images.length) line.image = images[0]
+      if (images.length > 1) line.images = images
+    }
+    return page.filter((line) => line.text || line.links?.length || line.image)
+  }
+
   // Some shares are cards with only a linked thumbnail. Limit the scan to
   // the message itself. Never follow redirects or retain tracking queries.
   function cardLinks(root: Element) {
     const found = new Set<string>()
     for (const a of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-      if (
-        a.protocol !== 'https:' ||
-        a.username ||
-        a.password ||
-        a.port ||
-        a.closest(
-          '[hidden],[inert],[aria-hidden=true],[role=dialog],[contenteditable=true],[data-testid=quoted-message]',
-        ) ||
-        a.checkVisibility?.({ visibilityProperty: true }) === false
-      )
-        continue
+      if (a.protocol !== 'https:' || a.username || a.password || a.port || !visible(a)) continue
       const host = a.hostname.replace(/^www\./, '')
       const path = a.pathname
       const base = a.origin + path
@@ -184,48 +288,28 @@ export function selectedThread(
     cardOnly = false,
     sent?: boolean,
   ) {
-    if (
-      node.closest('[hidden],[inert],[aria-hidden=true],[role=dialog],[contenteditable=true]') ||
-      node.checkVisibility?.({ visibilityProperty: true }) === false
-    )
-      return
+    if (!visible(node)) return
     const body = cardOnly ? '' : text(node)
     const links = cardLinks(cards)
-    // A shared Instagram post can be a thumbnail with just an author link.
-    // Read only a rendered attachment, excluding avatars and hidden images.
-    const image =
-      site === 'instagram' && cards.querySelector('a[href]')
-        ? [...cards.querySelectorAll('img')].find((img) => {
-            const rect = img.getBoundingClientRect()
-            return (
-              rect.width >= 100 &&
-              rect.height >= 72 &&
-              !img.closest('[hidden],[inert],[aria-hidden=true],[role=dialog]') &&
-              img.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !==
-                false &&
-              /^https:\/\/[\w.-]+\.(?:cdninstagram\.com|fbcdn\.net)\//.test(
-                img.currentSrc || img.src,
-              )
-            )
-          })
-        : undefined
+    const album = photosIn(cards)
+    const image = album[0]?.img
     if (!body && !links.length && !image) return
     // A short reply can sit left of center inside a wide outgoing quote.
     const bubble = site === 'whatsapp' ? node.closest('[data-pre-plain-text]') : null
-    const box = (bubble ?? node).getBoundingClientRect(),
+    const box = (bubble ?? (cardOnly && image ? image : node)).getBoundingClientRect(),
       parent = container.getBoundingClientRect()
     const outgoing = sent ?? box.left - parent.left > parent.right - box.right
     // Only stable identifiers exposed by the rendered message. Do not log them.
     const id =
       site === 'whatsapp'
-        ? bubble?.closest('[data-id]')?.getAttribute('data-id')
+        ? (node.closest('[data-id]') ?? image?.closest('[data-id]'))?.getAttribute('data-id')
         : site === 'instagram'
           ? cards.getAttribute('data-message-id') || cards.getAttribute('data-item-id')
           : cards.getAttribute('data-testid') || node.getAttribute('data-testid')
     const peer = site === 'whatsapp' && id?.match(/^(?:true|false)_([^_]+@[^_]+)_/i)?.[1]
     const threadKey = site === 'whatsapp' ? peer && 'whatsapp/' + peer : pathname.replace(/\/$/, '')
     if (!wa) anchors.push(cards)
-    lines.push({
+    const line: Line = {
       ...(id ? { id } : {}),
       ...(threadKey ? { threadKey } : {}),
       text: body.slice(0, 10000),
@@ -233,8 +317,9 @@ export function selectedThread(
       time,
       author: outgoing ? undefined : author,
       ...(links.length ? { links } : {}),
-      ...(image ? { image: image.currentSrc || image.src } : {}),
-    })
+    }
+    if (image) photos.set(line, album)
+    lines.push(line)
   }
   const read = () => {
     if (
@@ -250,43 +335,44 @@ export function selectedThread(
         main.querySelector<HTMLElement>('[data-testid=conversation-info-header-chat-title-name]') ??
         main.querySelector<HTMLElement>('header span[title]')
       if (text(header) !== target.name) return false
-      // A message can match both a row and a nested direction wrapper. Iterate
-      // its metadata node once and skip the quoted excerpt, not the reply.
-      for (const content of main.querySelectorAll<HTMLElement>(
-        ':is([data-testid=conversation-panel-messages] [role=row],.message-in,.message-out) [data-pre-plain-text]',
-      )) {
-        const row = content.closest<HTMLElement>('[role=row],.message-in,.message-out')!
+      // A photo can be a sibling of its caption, or have no metadata block.
+      // Visit the message once even when both row and direction wrappers exist.
+      const messages =
+        '[data-testid=conversation-panel-messages] [role=row],.message-in,.message-out'
+      for (const row of main.querySelectorAll<HTMLElement>(messages)) {
+        if (row.parentElement?.closest(messages) || !visible(row)) continue
+        const content = [...row.querySelectorAll<HTMLElement>('[data-pre-plain-text]')].find(
+          visible,
+        )
+        if (!content && !row.querySelector('img')) continue
         const body = [
-          ...content.querySelectorAll<HTMLElement>(
+          ...(content ?? row).querySelectorAll<HTMLElement>(
             '[data-testid=selectable-text],span.selectable-text',
           ),
-        ].find(
-          (n) =>
-            n.closest('[data-pre-plain-text]') === content &&
-            !n.closest('[data-testid=quoted-message],[hidden],[aria-hidden=true],[inert]') &&
-            n.checkVisibility?.({ visibilityProperty: true }) !== false,
-        )
-        if (!body) continue
+        ].find(visible)
         const meta = content
-          .getAttribute('data-pre-plain-text')
+          ?.getAttribute('data-pre-plain-text')
           ?.match(/^\[([^\]]+)\]\s*(.*?):\s*$/)
+        const direction =
+          (content ?? row).closest('.message-out,.message-in') ??
+          row.querySelector('.message-out,.message-in')
         const sent =
-          content.closest('.message-out') || row.querySelector('[data-icon=tail-out]')
+          direction?.matches('.message-out') || row.querySelector('[data-icon=tail-out]')
             ? true
-            : content.closest('.message-in') || row.querySelector('[data-icon=tail-in]')
+            : direction?.matches('.message-in') || row.querySelector('[data-icon=tail-in]')
               ? false
               : undefined
         const count = lines.length
         append(
-          body,
+          body ?? content ?? row,
           main,
           meta?.[1] || text(row.querySelector('[data-testid=msg-meta]')),
           meta?.[2],
-          body,
-          false,
+          row,
+          !body,
           sent,
         )
-        if (lines.length > count) anchors.push(content)
+        if (lines.length > count) anchors.push(content ?? row)
       }
       return new Set(lines.map((line) => line.threadKey).filter(Boolean)).size <= 1
     }
@@ -296,9 +382,11 @@ export function selectedThread(
       if (text([...main.querySelectorAll<HTMLElement>('h2')].at(-1)) !== target.name) return false
       for (const row of main.querySelectorAll<HTMLElement>('[role=group] [role=article]')) {
         const group = row.closest('[role=group]')!
-        const body = row.querySelector<HTMLElement>(
-          '[role=presentation] [dir=auto], div[dir=auto], span[dir=auto]',
-        )
+        const body = [
+          ...row.querySelectorAll<HTMLElement>(
+            '[role=presentation] [dir=auto], div[dir=auto], span[dir=auto]',
+          ),
+        ].find(visible)
         const stamp = group.querySelector('time')
         append(body ?? row, group, stamp?.dateTime || text(stamp), undefined, row, !body)
       }
@@ -322,17 +410,20 @@ export function selectedThread(
     xLog = log
     const visitedCards = new Set<Element>()
     for (const node of log.querySelectorAll<HTMLElement>(
-      '[data-testid^="message-text-"], a[href]',
+      '[data-testid^="message-text-"], a[href], img',
     )) {
+      if (!visible(node)) continue
+      // A nested message-image-* element can sit beside a message-text-* caption.
       const holder = node.parentElement?.closest<HTMLElement>(
-        '[data-testid^="message-"]:not([data-testid^="message-text-"])',
+        '[data-testid^="message-"]:not([data-testid^="message-text-"],[data-testid^="message-image-"],[data-testid^="message-media-"],[data-testid="message-group"],[data-testid="message-list"])',
       )
+      if (holder && !log.contains(holder)) continue
       const cardOnly = !node.matches('[data-testid^="message-text-"]')
       if (cardOnly) {
         if (
           !holder ||
           visitedCards.has(holder) ||
-          holder.querySelector('[data-testid^="message-text-"]')
+          [...holder.querySelectorAll('[data-testid^="message-text-"]')].some(visible)
         )
           continue
         visitedCards.add(holder)
@@ -350,7 +441,7 @@ export function selectedThread(
     return true
   }
   if (!read()) return null
-  if (!target.older) return lines.slice(-100)
+  if (!target.older) return withPhotos(lines.slice(-100))
   if (!lines.length && (wa || target.before)) return target.before ? null : []
   const empty = !lines.length
 
@@ -366,6 +457,14 @@ export function selectedThread(
   // page has been delivered. Walk its own log back to the exact saved ID.
   const seeking = first < 0 && site === 'x' && !!target.before && !!target.loaded
   if (first < 0 && !seeking) return null
+  // Compare signed CDN paths, or short-lived object references for local
+  // images. Never stringify their pixels for the paging boundary.
+  const temporary = new Map<string, number>()
+  const photoKey = ({ src }: Photo) => {
+    if (src.startsWith('https://')) return new window.URL(src).pathname
+    if (!temporary.has(src)) temporary.set(src, temporary.size)
+    return temporary.get(src)
+  }
   const signature = (line: Line) =>
     line.id
       ? 'id:' + line.id
@@ -375,7 +474,7 @@ export function selectedThread(
           line.outgoing,
           line.text,
           line.links,
-          !line.links?.length && line.image ? new window.URL(line.image).pathname : undefined,
+          !line.links?.length ? photos.get(line)?.map(photoKey) : undefined,
         ])
   const span = wa || lines[first]?.id ? 1 : 5
   const original = lines.map(signature)
@@ -415,7 +514,7 @@ export function selectedThread(
         end = Math.max(end, i + 2)
       }
     }
-    return lines.slice(Math.max(0, end - 100), end)
+    return withPhotos(lines.slice(Math.max(0, end - 100), end))
   }
   if (!empty && !seeking && unique(original, match) !== first) return null
   if (first > 0) return page(first)
@@ -476,7 +575,8 @@ export function selectedThread(
       if (done) return
       if (!scroller.isConnected || !read()) return finish(null)
       if (empty) {
-        if (lines.length) return finish(scroller.contains(anchors[0]) ? lines.slice(-100) : null)
+        if (lines.length)
+          return finish(scroller.contains(anchors[0]) ? withPhotos(lines.slice(-100)) : null)
         if (last) finish([])
         return
       }
