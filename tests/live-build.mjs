@@ -156,7 +156,7 @@ const other = await new Promise((resolve) =>
 assert.equal(other.value.library.entries.length, 0)
 assert.equal(calls.length, 0)
 // Only an active inbox may page an already-selected thread.
-assert.equal(manifest.version, '0.7.0')
+assert.equal(manifest.version, '0.7.1')
 const historyRequest = {
   action: 'older-thread',
   site: 'whatsapp',
@@ -329,7 +329,7 @@ for (const [tab, log, html, bubble] of mocks) {
       else editor.replaceChildren()
       btn.remove()
       log.insertAdjacentHTML('beforeend', bubble)
-      const body = log.querySelector('[data-out]')
+      const body = [...log.querySelectorAll('[data-out]')].at(-1)
       body.textContent = value
       body.getBoundingClientRect = () => new win.DOMRect(145, 10, 40, 20)
     })
@@ -362,6 +362,10 @@ for (const patch of [
   { text: '\0' },
   { anchor: undefined },
   { action: 'check-composer' },
+  { action: 'check-composer', text: undefined, resume: true },
+  { action: 'check-composer', text: undefined, candidate: 1 },
+  { candidate: 'Match?' },
+  { resume: 'true' },
   { ...igPage, threadKey: '/direct/inbox/', anchor: undefined },
   { ...xPage, threadKey: '/i/chat/other', anchor: undefined },
 ])
@@ -706,6 +710,35 @@ try {
     assert.equal(sent.length, idx + 1)
     assert.deepEqual(sent[idx], [idx + 3, text])
   }
+  // Simulate a previous Instagram insertion that left a draft behind
+  // without the trailing newline in Ito. Reopening must not insert twice.
+  const igEditor = source[4].document.querySelector('footer [role=textbox]')
+  igEditor.innerHTML = '<p><span>Existing draft</span></p>'
+  igEditor.dispatchEvent(new source[4].Event('input', { bubbles: true }))
+  const menu = document.querySelector('select[aria-label="Reply via"]')
+  menu.value = [...menu.options].find((o) => o.textContent === 'Instagram').value
+  menu.dispatchEvent(new app.Event('change', { bubbles: true }))
+  await wait(
+    () => document.querySelector('.send-status')?.textContent.includes('Finish the draft'),
+    'detect source draft',
+  )
+  type('Existing draft\n')
+  await wait(
+    () =>
+      !sendButton().disabled &&
+      document.querySelector('.send-status')?.textContent.includes('Matches your Instagram draft'),
+    'offer matched draft',
+  )
+  assert.equal(sent.length, 3)
+  type('Changed')
+  await wait(() => sendButton().disabled, 'disable for a different draft')
+  assert.equal(igEditor.textContent, 'Existing draft')
+  type('Existing draft\n')
+  await wait(() => !sendButton().disabled, 'ready to send original draft')
+  pressSend()
+  await wait(() => draft().value === '' && sent.length === 4, 'send matching draft once')
+  assert.deepEqual(sent[3], [4, 'Existing draft'])
+  await selectRoute('Twitter (X)')
   loseReply = true
   type('Keep on timeout')
   await wait(() => !sendButton().disabled, 'allow next draft')
@@ -716,7 +749,7 @@ try {
   )
   assert.equal(draft().value, 'Keep on timeout')
   assert.equal(sendButton().disabled, true)
-  assert.equal(sent.length, 3)
+  assert.equal(sent.length, 4)
   assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('Keep on timeout'), false)
   app.location.hash = '#saved'
   await wait(

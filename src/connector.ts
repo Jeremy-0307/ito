@@ -20,6 +20,8 @@ type Command = {
   threadKey?: unknown
   anchor?: unknown
   text?: unknown
+  candidate?: unknown
+  resume?: unknown
   tab?: unknown
   indexed?: unknown
   chat?: { name?: unknown; tab?: unknown; path?: unknown }
@@ -90,14 +92,22 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
       ...(site === 'x' && typeof path === 'string' ? { path } : {}),
     }
     if (request.action === 'check-composer' || request.action === 'send-text') {
-      const { anchor, threadKey, text } = request
+      const { anchor, threadKey, text, candidate, resume } = request
       const probe = request.action === 'check-composer'
+      const valid = (value: unknown) =>
+        typeof value === 'string' &&
+        value.trim().length > 0 &&
+        value.length <= 4000 &&
+        !value.includes('\0')
       if (
         probe
-          ? text !== undefined
-          : typeof text !== 'string' || !text.trim() || text.length > 4000 || text.includes('\0')
+          ? text !== undefined ||
+            resume !== undefined ||
+            (candidate !== undefined && !valid(candidate))
+          : !valid(text) || candidate !== undefined || (resume !== undefined && resume !== true)
       )
         throw Error('Invalid reply')
+      const options = typeof candidate === 'string' ? { candidate } : { resume: resume === true }
       const body = typeof text === 'string' ? text : null
       if (site === 'whatsapp') {
         if (
@@ -107,7 +117,7 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
           threadKey !== undefined
         )
           throw Error('Missing message identifier')
-        return reply(site, target, tab.windowId, { anchor }, body)
+        return reply(site, target, tab.windowId, { anchor }, body, options)
       }
       if (
         anchor !== undefined ||
@@ -118,7 +128,7 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
           : threadKey !== target.path?.replace(/\/$/, ''))
       )
         throw Error('Invalid reply thread')
-      return reply(site, target, tab.windowId, { threadKey }, body)
+      return reply(site, target, tab.windowId, { threadKey }, body, options)
     }
     if (request.action === 'older-thread') {
       const { before, loaded, threadKey } = request

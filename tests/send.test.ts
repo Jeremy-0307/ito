@@ -121,12 +121,13 @@ function fixture(t: TestContext, site: ChatSite) {
   const run = (
     text: string | null = 'Hello',
     patch: Partial<Parameters<typeof sendInThread>[1]> = {},
+    options: Parameters<typeof sendInThread>[3] = {},
   ): Promise<SendStatus> =>
     new Script('(' + sendInThread.toString() + ')(...args)').runInNewContext({
       window,
       document,
       location,
-      args: [site, { ...page.target, ...patch }, text],
+      args: [site, { ...page.target, ...patch }, text, options],
     })
   return { run, stats, editor, bar, root, document, window, addBubble }
 }
@@ -163,6 +164,40 @@ for (const site of ['whatsapp', 'instagram', 'x'] as const) {
         'wrong-chat',
       )
       assert.equal(stats.inputs + stats.clicks, 0)
+    },
+  )
+
+  test(site + ' removes only trailing line breaks and preserves multiline text', async (t) => {
+    const { run, stats } = fixture(t, site)
+    assert.equal(await run('First\n\nSecond\r\n'), 'submitted')
+    assert.equal(stats.text, 'First\n\nSecond')
+    assert.equal(stats.clicks, 1)
+  })
+
+  test(
+    site + ' recognizes an existing matching draft without editing, then sends it only on request',
+    async (t) => {
+      const { run, stats, editor, window, bar } = fixture(t, site)
+      if (editor instanceof window.HTMLTextAreaElement) editor.value = 'Existing'
+      else editor.innerHTML = '<p><span>Existing</span></p>'
+      editor.dispatchEvent(new window.Event('input', { bubbles: true }))
+      const compare = (candidate: string) => run(null, {}, { candidate })
+      assert.equal(await run(null), 'draft-exists')
+      assert.equal(await compare('Existing\n'), 'matching-draft')
+      assert.equal(await compare('Exist\ning'), 'draft-exists')
+      assert.equal(await run('Existing'), 'draft-exists')
+      assert.equal(await run('Something else', {}, { resume: true }), 'draft-changed')
+      bar.insertAdjacentHTML('beforeend', '<img alt="Attachment">')
+      assert.equal(await compare('Existing'), 'draft-exists')
+      assert.equal(await run('Existing', {}, { resume: true }), 'draft-changed')
+      bar.lastElementChild!.remove()
+      assert.equal(stats.clicks, 0)
+      assert.equal(await run('Existing\n', {}, { resume: true }), 'submitted')
+      assert.equal(stats.clicks, 1)
+      assert.equal(stats.inputs, 1)
+      assert.equal(await run('Existing', {}, { resume: true }), 'draft-changed')
+      assert.equal(stats.clicks, 1)
+      assert.equal(stats.inputs, 1)
     },
   )
 

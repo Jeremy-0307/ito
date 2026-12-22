@@ -2,6 +2,8 @@ import type { ChatSite } from './direct.ts'
 
 export type SendStatus =
   | 'ready'
+  | 'matching-draft'
+  | 'draft-changed'
   | 'submitted'
   | 'unconfirmed'
   | 'wrong-chat'
@@ -9,12 +11,15 @@ export type SendStatus =
   | 'unavailable'
   | 'not-inserted'
 
-// Chrome serializes this function alone. Only the explicit send action invokes it.
-// The selected service owns the draft and the network request throughout.
+export type DraftOptions = { candidate?: string; resume?: boolean }
+
+// Chrome serializes this function alone. A null text always means read-only,
+// even when comparing a local draft to an existing provider draft.
 export async function sendInThread(
   site: ChatSite,
   target: { name: string; path?: string; threadKey?: string; anchor?: string },
   text: string | null,
+  options: DraftOptions = {},
 ): Promise<SendStatus> {
   const wa = site === 'whatsapp'
   const ig = site === 'instagram'
@@ -95,7 +100,10 @@ export async function sendInThread(
   if (!selected()) return 'wrong-chat'
   if (text !== null && (!text.trim() || text.length > 4000 || text.includes('\0')))
     return 'not-inserted'
-  const expected = (text ?? '').replace(/\r\n?/g, '\n')
+  // Lexical can discard the final empty paragraph. Keep all internal
+  // whitespace and line breaks significant, including multiple blank lines.
+  const normalize = (value: string) => value.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+  const expected = normalize(text ?? options.candidate ?? '')
 
   const editors = [
     ...root.querySelectorAll<HTMLElement>(
@@ -180,7 +188,7 @@ export async function sendInThread(
       if (
         !visible(node) ||
         node.closest('[data-testid=quoted-message]') ||
-        plain(node) !== expected
+        normalize(plain(node)) !== expected
       )
         return false
       if (wa)
@@ -219,59 +227,71 @@ export async function sendInThread(
   const value = () => (textarea ? textarea.value : plain(editor))
   const hasDraft = () => !!value() || pending() || sendButtons().length !== 0
   if (!ready()) return 'unavailable'
-  if (hasDraft()) return 'draft-exists'
-  if (text === null) return 'ready'
-  editor.focus({ preventScroll: true })
-  const focused = () => (editor.getRootNode() as Document | ShadowRoot).activeElement === editor
-  if (!selected()) return 'wrong-chat'
-  if (!focused() || !ready()) return 'unavailable'
-  if (hasDraft()) return 'draft-exists'
-
-  const notify = () =>
-    editor.dispatchEvent(
-      new window.InputEvent('input', {
-        bubbles: true,
-        composed: true,
-        inputType: 'insertText',
-        data: expected,
-      }),
-    )
-  if (textarea) {
-    // Use the native setter so React sees the change on the input event.
-    const setter = Object.getOwnPropertyDescriptor(
-      window.HTMLTextAreaElement.prototype,
-      'value',
-    )?.set
-    if (!setter) return 'unavailable'
-    setter.call(textarea, expected)
-    notify()
-  } else {
-    const selection = window.getSelection()
-    if (!selection) return 'unavailable'
-    selection.collapse(editor.querySelector('p') ?? editor, 0)
-    if (!selected()) return 'wrong-chat'
-    if (!ready() || !focused() || !editor.contains(selection.anchorNode)) return 'unavailable'
-    if (hasDraft()) return 'draft-exists'
-    if (!document.execCommand?.('insertText', false, expected) && !value()) {
-      // Never patch a framework editor's private model, nor replace existing
-      // elements when the native editing command was rejected.
-      if (!selected()) return 'wrong-chat'
-      if (
-        !focused() ||
-        !ready() ||
-        hasDraft() ||
-        editor.childNodes.length ||
-        editor.hasAttribute('data-lexical-editor')
-      )
-        return 'not-inserted'
-      editor.append(document.createTextNode(expected))
-      notify()
-    }
+  const matchesDraft = () =>
+    !!expected.trim() && !pending() && normalize(value()) === expected && sendButtons().length === 1
+  if (text === null) {
+    if (!hasDraft()) return 'ready'
+    return matchesDraft() ? 'matching-draft' : 'draft-exists'
   }
+  // A resume may only use the text that's already there. If the service
+  // cleared the field meanwhile, don't reinsert a possibly sent message.
+  const focused = () => (editor.getRootNode() as Document | ShadowRoot).activeElement === editor
+  if (options.resume) {
+    if (!matchesDraft()) return 'draft-changed'
+  } else {
+    if (hasDraft()) return 'draft-exists'
+    editor.focus({ preventScroll: true })
+    if (!selected()) return 'wrong-chat'
+    if (!focused() || !ready()) return 'unavailable'
+    if (hasDraft()) return 'draft-exists'
 
-  await until(() => sendButtons().length > 0 || !selected() || !ready(), 1600)
+    const notify = () =>
+      editor.dispatchEvent(
+        new window.InputEvent('input', {
+          bubbles: true,
+          composed: true,
+          inputType: 'insertText',
+          data: expected,
+        }),
+      )
+    if (textarea) {
+      // Use the native setter so React sees the change on the input event.
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        'value',
+      )?.set
+      if (!setter) return 'unavailable'
+      setter.call(textarea, expected)
+      notify()
+    } else {
+      const selection = window.getSelection()
+      if (!selection) return 'unavailable'
+      selection.collapse(editor.querySelector('p') ?? editor, 0)
+      if (!selected()) return 'wrong-chat'
+      if (!ready() || !focused() || !editor.contains(selection.anchorNode)) return 'unavailable'
+      if (hasDraft()) return 'draft-exists'
+      if (!document.execCommand?.('insertText', false, expected) && !value()) {
+        // Never patch a framework editor's private model, nor replace existing
+        // elements when the native editing command was rejected.
+        if (!selected()) return 'wrong-chat'
+        if (
+          !focused() ||
+          !ready() ||
+          hasDraft() ||
+          editor.childNodes.length ||
+          editor.hasAttribute('data-lexical-editor')
+        )
+          return 'not-inserted'
+        editor.append(document.createTextNode(expected))
+        notify()
+      }
+    }
+
+    await until(() => sendButtons().length > 0 || !selected() || !ready(), 1600)
+  }
   if (!selected()) return 'wrong-chat'
-  if (!ready() || !focused() || value() !== expected) return 'not-inserted'
+  if (!ready() || (!options.resume && !focused()) || normalize(value()) !== expected)
+    return 'not-inserted'
   if (pending()) return 'draft-exists'
   const buttons = sendButtons()
   if (buttons.length !== 1) return 'unavailable'

@@ -55,40 +55,50 @@ export function Composer({
   const { text = '', status } = drafts[draftKey] ?? {}
   const [adding, add] = useState(false)
   const [check, setCheck] = useState<SendStatus>()
+  const [matching, setMatching] = useState<string>()
   const locked = useRef(false)
   const sending = status === 'sending'
   const supported = live?.state?.build === connectorBuild
   const { name: title, path } = recipient
   const target = { name: title, path, tab }
-  // Probes can't write to the provider. A send always checks again in
-  // the source tab, including if the user switched chats between polls.
+  // Compare only when a draft already exists. The read-only probe returns
+  // a status, never the source draft. A click rechecks the text and recipient.
+  const comparing = check === 'draft-exists' || check === 'matching-draft'
+  const candidate = comparing && text.trim() && text.length <= 4000 ? text : undefined
   useEffect(() => {
-    setCheck(undefined)
-    if (!supported || !proof || sending) return
+    if (!supported || !proof || sending) {
+      setCheck(undefined)
+      setMatching(undefined)
+      return
+    }
     let stopped = false
     let timer: number
     const inspect = async () => {
-      const result = await checkComposer(site, { name: title, path, tab }, proof).catch(
+      const result = await checkComposer(site, { name: title, path, tab }, proof, candidate).catch(
         () => 'unavailable' as const,
       )
-      if (!stopped) {
-        setCheck(result)
-        if (result !== 'ready') timer = window.setTimeout(inspect, 5000)
-      }
+      if (stopped) return
+      setCheck(result)
+      setMatching(result === 'matching-draft' ? candidate : undefined)
+      if (result !== 'ready' && result !== 'matching-draft')
+        timer = window.setTimeout(inspect, 5000)
     }
-    void inspect()
+    if (candidate) timer = window.setTimeout(inspect, 180)
+    else void inspect()
     return () => {
       stopped = true
       window.clearTimeout(timer)
     }
-  }, [site, title, path, tab, proof, supported, sending])
+  }, [site, title, path, tab, proof, supported, sending, candidate])
+  const resume = check === 'matching-draft' && matching === text
   const ready =
     supported &&
     proof &&
-    check === 'ready' &&
+    (check === 'ready' || resume) &&
     !busy &&
     !sending &&
     status !== 'unconfirmed' &&
+    status !== 'draft-changed' &&
     !!text.trim() &&
     text.length <= 4000
   function update(value: string) {
@@ -100,7 +110,7 @@ export function Composer({
     write((old) => ({ ...old, [draftKey]: { text, status: 'sending' } }))
     let result: SendStatus
     try {
-      result = await sendText(site, target, proof, text)
+      result = await sendText(site, target, proof, text, resume)
     } catch {
       // Losing the response is ambiguous. Replaying could send a duplicate.
       result = 'unconfirmed'
@@ -119,7 +129,10 @@ export function Composer({
     if (status === 'unconfirmed')
       return 'Send unconfirmed. Check ' + label + ' before trying again.'
     if (!proof) return 'Waiting for a verified message in ' + label + '.'
-    if (check === 'draft-exists') return 'Finish the draft or attachment in ' + label + ' first.'
+    if (status === 'draft-changed')
+      return 'Draft changed in ' + label + '. Check it before sending.'
+    if (resume) return 'Matches your ' + label + ' draft · ⌘ Enter to send'
+    if (comparing) return 'Finish the draft or attachment in ' + label + ' first.'
     if (check === 'wrong-chat' || status === 'wrong-chat')
       return 'Check the selected chat in ' + label + '.'
     if (check === 'unavailable' || status === 'unavailable' || status === 'not-inserted')
@@ -227,7 +240,9 @@ export function Composer({
       {note && (
         <small className="send-status" role="status">
           {note}
-          {status === 'unconfirmed' && <button onClick={() => update(text)}>I checked</button>}
+          {(status === 'unconfirmed' || status === 'draft-changed') && (
+            <button onClick={() => update(text)}>I checked</button>
+          )}
         </small>
       )}
     </div>

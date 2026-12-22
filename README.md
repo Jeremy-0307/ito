@@ -33,7 +33,7 @@ The connector finds items in your signed-in tabs. Embeds cannot discover your pe
 
 Open [the inbox](http://127.0.0.1:4197/#messages) with the source tabs in the same Chrome window. Selecting a live conversation can mark all its linked chats read. Ito checks the active chat in each service and saves verified text locally as you read. A chat marked Saved opens a local copy when the live row is unavailable.
 
-Ito Connector 0.7.0 supports these controls for WhatsApp Web, Instagram Direct and X Chat.
+Ito Connector 0.7.1 supports these controls for WhatsApp Web, Instagram Direct and X Chat.
 
 - If a chat is missing, select the sliders beside search, then Find more chats. Ito scrolls through up to 400 titles and previews per connected inbox without opening conversations. Search again after the scan. Repeat the scan after reloading Ito.
 - At the top of a timeline, select Earlier messages to load an older page from each available chat. In a merged conversation, select a service icon next to that button to load only that source. This moves the conversation in the corresponding source tab.
@@ -48,7 +48,9 @@ You can link one chat per service for each person. Equal names never link people
 
 ### Replying and viewing photos
 
-Keep the matching chat open in its source tab with an empty message box. In a merged conversation, choose Reply via beside the draft. Ito keeps a separate draft for each service. The paper plane sends your text to the selected chat only. You can also use Cmd+Enter or Ctrl+Enter. Enter adds a line break. Replies can contain up to 4,000 characters, including links.
+Keep the matching chat open in its source tab. In a merged conversation, choose Reply via beside the draft. Ito keeps a separate draft for each service. The paper plane sends your text to the selected chat only. You can also use Cmd+Enter or Ctrl+Enter. Enter adds a line break. Replies can contain up to 4,000 characters, including links.
+
+If the service already has the same draft, Ito can send it once when you click the paper plane. Different drafts and pending attachments block sending. Ito ignores final line breaks and keeps line breaks inside the message.
 
 If Ito shows “Send unconfirmed,” check the original chat before trying again. Ito keeps the draft and never retries automatically. Saved chats and snapshots are read-only.
 

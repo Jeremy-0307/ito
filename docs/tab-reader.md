@@ -9,7 +9,7 @@ The optional connector lets the [localhost web app](../README.md) read live post
 3. Start Ito with `npm start` and open [the feed](http://127.0.0.1:4197/#feed). Reload existing Ito tabs once after installing or updating the connector. If you want to keep an existing snapshot while testing, open the feed in a new tab instead.
 4. In the same regular window, keep the sources you want open. Select a service in Ito to find its tab or open it. Sign in directly on the service if necessary. Use Accounts for feed tabs and the sliders beside chat search for inbox tabs. Choosing Open missing feeds or Open missing inboxes opens the missing pages in the background.
 
-To update, run `npm run build:live` and replace the files in the installed folder if it is outside `dist-live`. Select Reload on the Ito Connector card at `chrome://extensions`. Restart the personal server with `npm start` to pick up app changes, then refresh Ito. Open [the inbox](http://127.0.0.1:4197/#messages) and select the sliders beside search. Check for Connector active · 0.7.0 to use text replies and photos on all three services.
+To update, run `npm run build:live` and replace the files in the installed folder if it is outside `dist-live`. Select Reload on the Ito Connector card at `chrome://extensions`. Restart the personal server with `npm start` to pick up app changes, then refresh Ito. Open [the inbox](http://127.0.0.1:4197/#messages) and select the sliders beside search. Check for Connector active · 0.7.1 to use text replies and photos on all three services.
 
 | Source | Page that Ito reads |
 | --- | --- |
@@ -33,11 +33,13 @@ Scrolling can only reach messages the service makes available in its web interfa
 
 ## Sending a reply
 
-1. Open a live conversation in Ito. Leave the matching chat open in its source tab. Finish any draft, attachment or quoted reply there first. Saved chats and snapshots are read-only.
+1. Open a live conversation in Ito. Leave the matching chat open in its source tab. Finish any unrelated draft, attachment or quoted reply there first. Saved chats and snapshots are read-only.
 2. In a merged chat, check the service icon beside your draft. Use Reply via to select one destination. Switching services keeps separate drafts. The plus button adds a supported post link. Send attachments through the original service.
 3. Type up to 4,000 characters. Enter adds a line break. Click the paper plane or press Cmd+Enter or Ctrl+Enter to submit the text through the selected service.
 
 Ito checks the selected chat and the empty message box before inserting text. WhatsApp requires the title and a matching visible message ID. Instagram and X require the chat title and thread path. The connector checks the recipient and inserted text again before it clicks Send in the source tab. If the check fails, inspect that tab for a draft.
+
+When a source draft is present, the connector compares the text locally and returns only the match status. It ignores final line breaks and preserves internal ones. If the drafts match, the paper plane sends the existing draft without inserting it again. A changed or cleared draft stops that attempt.
 
 “Submitted” means the source message box cleared and a new outgoing message with the same text appeared. Delivery and read status depend on the service. If you see “Send unconfirmed,” check the original conversation for the message or a draft. Ito keeps your text and never retries automatically. Select I checked to unlock the draft. Send again only if needed.
 

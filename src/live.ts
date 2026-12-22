@@ -1,7 +1,7 @@
 import { scanDirectList } from './directIndex.ts'
 import { readLivePosts } from './livePosts.ts'
 import { readLiveChats, showChat, scanChatList } from './liveChats.ts'
-import { sendInThread, type SendStatus } from './send.ts'
+import { sendInThread, type DraftOptions, type SendStatus } from './send.ts'
 import {
   directList,
   selectedThread,
@@ -27,7 +27,7 @@ export type Platform = keyof typeof addresses
 export const timelines = ['instagram', 'x', 'youtube'] as const
 export type { ChatRow }
 export type ReplyProof = { anchor: string } | { threadKey: string }
-export const connectorBuild = '0.7.0'
+export const connectorBuild = '0.7.1'
 type LivePost = ReturnType<typeof readLivePosts>[number]
 export type SourceState = {
   tab?: number
@@ -111,6 +111,7 @@ export async function reply(
   windowId: number,
   proof: ReplyProof,
   text: string | null,
+  options: DraftOptions,
 ): Promise<SendStatus> {
   if (sending.has(chat.tab)) return 'unavailable'
   if (text !== null) sending.add(chat.tab)
@@ -122,7 +123,12 @@ export async function reply(
     const [answer] = await chrome.scripting.executeScript({
       target: { tabId: chat.tab },
       func: sendInThread,
-      args: [site, { name: chat.name, ...(chat.path && { path: chat.path }), ...proof }, text],
+      args: [
+        site,
+        { name: chat.name, ...(chat.path && { path: chat.path }), ...proof },
+        text,
+        options,
+      ],
     })
     return answer?.result ?? (text === null ? 'unavailable' : 'unconfirmed')
   } finally {

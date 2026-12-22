@@ -53,11 +53,28 @@ export const scanLocal = (inbox: boolean) => requestConnector<LiveState>({ actio
 export const openLocal = (site: Platform, chat?: ChatTarget) =>
   requestConnector<boolean>({ action: 'open', site, chat })
 
-export const checkComposer = (site: ChatSite, chat: ChatTarget, proof: ReplyProof) =>
-  requestConnector<SendStatus>({ action: 'check-composer', site, chat, ...proof })
+export const checkComposer = (
+  site: ChatSite,
+  chat: ChatTarget,
+  proof: ReplyProof,
+  candidate?: string,
+) => requestConnector<SendStatus>({ action: 'check-composer', site, chat, ...proof, candidate })
 
-export const sendText = (site: ChatSite, chat: ChatTarget, proof: ReplyProof, text: string) =>
-  requestConnector<SendStatus>({ action: 'send-text', site, chat, ...proof, text })
+export const sendText = (
+  site: ChatSite,
+  chat: ChatTarget,
+  proof: ReplyProof,
+  text: string,
+  resume: boolean,
+) =>
+  requestConnector<SendStatus>({
+    action: 'send-text',
+    site,
+    chat,
+    ...proof,
+    text,
+    ...(resume && { resume }),
+  })
 
 export const readThread = (site: ChatSite, chat: ChatTarget, select: boolean, indexed = false) =>
   requestConnector<Line[] | null>({
