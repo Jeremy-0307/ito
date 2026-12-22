@@ -1,16 +1,18 @@
 import { useState } from 'react'
-import { Link2, Unlink } from 'lucide-react'
+import { Info, Link2, Unlink } from 'lucide-react'
 import { useApp } from './state'
-import { groupAccounts, separate, type Person, type Identity } from './people'
+import { groupAccounts, linkPerson, separate, type Person, type Identity } from './people'
 import { normalized } from './data'
 import { Brand, Find, Action } from './ui'
 
 export function LinkAccounts({
   person,
   onChange,
+  compact,
 }: {
   person: Person
   onChange?: (id: string) => void
+  compact?: boolean
 }) {
   const { people, prefs, update, notify } = useApp()
   const [editing, setEditing] = useState(false)
@@ -40,9 +42,21 @@ export function LinkAccounts({
   }
   return (
     <>
-      <button className="quiet" aria-expanded={editing} onClick={() => setEditing(!editing)}>
-        <Link2 />
-        {editing ? 'Done' : 'Link accounts'}
+      <button
+        className={compact ? 'icon' : 'quiet'}
+        aria-expanded={editing}
+        onClick={() => setEditing(!editing)}
+        aria-label={editing ? 'Done' : 'Link accounts'}
+        title={editing ? 'Done' : 'Link accounts'}
+      >
+        {compact ? (
+          <Info />
+        ) : (
+          <>
+            <Link2 />
+            {editing ? 'Done' : 'Link accounts'}
+          </>
+        )}
       </button>
       {editing && (
         <section className="account-picker">
@@ -90,5 +104,73 @@ export function LinkAccounts({
         </section>
       )}
     </>
+  )
+}
+
+export function LinkByName() {
+  const { live, prefs, update, notify } = useApp()
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState('')
+  const labels = {
+    whatsapp: 'WhatsApp chat name',
+    instagram: 'Instagram chat name',
+    instagramHandle: 'Instagram username',
+    xHandle: 'X username',
+  } as const
+  return (
+    <details className="manual-link">
+      <summary>Link accounts by name</summary>
+      <form
+        autoComplete="off"
+        onSubmit={(event) => {
+          event.preventDefault()
+          setError('')
+          setSaved('')
+          try {
+            const fields = Object.fromEntries(new FormData(event.currentTarget))
+            const groups = linkPerson(prefs.groups, fields, live?.contacts)
+            update({ groups })
+            setSaved(groups[0].map((a) => a.name).join(' · '))
+            event.currentTarget.reset()
+            notify('Accounts linked in this browser')
+          } catch (e) {
+            setError(e instanceof Error ? e.message : 'Could not link accounts.')
+          }
+        }}
+      >
+        <small>
+          Use the exact chat names shown in each inbox. Add usernames to include posts. Messages
+          appear when the source chat is visible. Link X chats from the conversation picker.
+        </small>
+        {Object.entries(labels).map(([key, label]) => {
+          const options = live?.contacts.filter((c) => c.site === key) ?? []
+          return (
+            <label key={key}>
+              {label}
+              <input
+                name={key}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={key.endsWith('Handle') ? 31 : 512}
+                list={'names-' + key}
+              />
+              {!!options.length && (
+                <datalist id={'names-' + key}>
+                  {options.map((c, i) => (
+                    <option key={i} value={c.name} />
+                  ))}
+                </datalist>
+              )}
+            </label>
+          )
+        })}
+        {error && <small role="alert">{error}</small>}
+        {saved && <small role="status">{saved}</small>}
+        <button className="primary" type="submit">
+          Link this person
+        </button>
+      </form>
+    </details>
   )
 }

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
+  ChevronDown,
+  Plus,
   MessageCircle,
   Send,
   RefreshCw,
@@ -15,8 +17,15 @@ import { identity } from './people'
 import { ConnectionStatus, LiveSources, labels } from './LivePanel'
 import { LinkAccounts } from './LinkAccounts'
 import { MessageText } from './PostViewer'
+import { postFromUrl } from './embeds'
 import type { ChatRow, Line } from './direct'
-import { conversations, timeline, type Conversation, type Part } from './conversations'
+import {
+  conversations,
+  timeline,
+  messageGroups,
+  type Conversation,
+  type Part,
+} from './conversations'
 
 type Result = Line[] | null
 function Reader({
@@ -70,13 +79,17 @@ function Thread({
 }) {
   const { selectChat, chatId, people, notify, open, live } = useApp()
   const { rows, name } = chat
+  const unavailable = chat.accounts.filter(
+    (a) => a.dm && !rows.some((r) => identity(r).id === a.id),
+  )
   const [responses, set] = useState<Record<string, Result>>({})
   const [retry, again] = useState<Record<string, number>>({})
   const [to, choose] = useState(chatId)
+  const [adding, add] = useState(false)
   const recipient = rows.find((r) => identity(r).id === to) ?? chat.latest
   const recipientId = identity(recipient).id
   const draft = drafts[recipientId] ?? ''
-  const person = people.find((p) => p.accounts.some((a) => a.id === chatId))
+  const person = people.find((p) => p.id === chat.id)
   const list = useRef<HTMLDivElement>(null)
   const tabFor = (r: ChatRow) => live?.state?.sources[r.site || 'whatsapp']?.tab
   const tab = tabFor(recipient)
@@ -131,22 +144,16 @@ function Thread({
         <button className="back" aria-label="Back to chats" onClick={() => selectChat('')}>
           <ArrowLeft />
         </button>
-        <Avatar name={name} src={person?.avatar || chat.latest.avatar} />
+        <Avatar name={name} src={chat.avatar || person?.avatar} />
         <div className="copy grow">
           <h2>{name}</h2>
-          <small className="row">
-            {rows.map((r) => (
-              <Brand key={identity(r).id} source={r.site || 'whatsapp'} />
-            ))}
-            {rows.length === 1 ? label : 'Linked chats'}
-          </small>
         </div>
-        {person && <LinkAccounts person={person} />}
         {tab !== undefined && (
           <Action label={'Open conversation in ' + label} onClick={() => void review(false)}>
             <ArrowUpRight />
           </Action>
         )}
+        {person && <LinkAccounts compact person={person} />}
       </header>
       {failed.map((r) => {
         const id = identity(r).id
@@ -180,46 +187,104 @@ function Thread({
             No text loaded. Open the original conversation to see media and older messages.
           </p>
         )}
-        {lines.map(({ line, row, preview }, i) => (
-          <div
-            key={identity(row).id + i}
-            className={'bubble ' + (preview ? 'preview' : line.outgoing ? 'sent' : 'received')}
-          >
-            <small className="row">
-              <Brand source={row.site || 'whatsapp'} />
-              {[preview ? 'Latest preview' : line.author, line.time].filter(Boolean).join(' · ')}
-            </small>
-            <MessageText text={line.text} links={line.links} />
-          </div>
+        {messageGroups(lines).map(({ line, row, preview, divider, marker, time }, i) => (
+          <Fragment key={identity(row).id + ':' + i}>
+            {divider && <div className="dateline">{divider}</div>}
+            <div
+              title={[labels[row.site || 'whatsapp'], line.author, line.time]
+                .filter(Boolean)
+                .join(' · ')}
+              className={'bubble ' + (preview ? 'preview' : line.outgoing ? 'sent' : 'received')}
+            >
+              {marker && (
+                <small className="row">
+                  <Brand source={row.site || 'whatsapp'} />
+                  {[preview ? 'Latest preview' : '', time].filter(Boolean).join(' · ')}
+                </small>
+              )}
+              {line.image && (
+                <img
+                  className="shared-image"
+                  src={line.image}
+                  referrerPolicy="no-referrer"
+                  alt="Shared post"
+                  onError={(e) => {
+                    e.currentTarget.hidden = true
+                  }}
+                />
+              )}
+              {line.text || line.links?.length ? (
+                <MessageText text={line.text} links={line.links} />
+              ) : null}
+            </div>
+          </Fragment>
         ))}
       </div>
       {tab !== undefined ? (
         <div className="compose">
+          {adding && (
+            <form
+              className="attach-link"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const post = postFromUrl(String(new FormData(e.currentTarget).get('post')))
+                if (!post) return notify('Paste a direct Instagram, X or YouTube link.')
+                write({
+                  ...drafts,
+                  [recipientId]: [draft.trimEnd(), post.url].filter(Boolean).join(' '),
+                })
+                add(false)
+              }}
+            >
+              <input
+                type="url"
+                aria-label="Post URL"
+                name="post"
+                placeholder="Paste a post link"
+                autoFocus
+                required
+              />
+              <button className="quiet" type="submit">
+                Add to draft
+              </button>
+            </form>
+          )}
           <div className="row">
+            <Action
+              label={adding ? 'Cancel adding link' : 'Add a post link'}
+              onClick={() => add(!adding)}
+              extra="add-post"
+            >
+              <Plus />
+            </Action>
             <textarea
               rows={1}
               aria-label="Reply draft"
-              placeholder={'Message ' + recipient.name}
+              placeholder={'Message ' + name + '…'}
               value={draft}
               onChange={(e) => write({ ...drafts, [recipientId]: e.target.value })}
             />
-            {rows.length > 1 ? (
-              <div className="destinations" role="group" aria-label="Reply via">
-                {rows.map((r) => {
-                  const id = identity(r).id
-                  return (
-                    <button
-                      key={id}
-                      title={'Reply via ' + labels[r.site]}
-                      aria-label={'Reply via ' + labels[r.site]}
-                      aria-pressed={id === recipientId}
-                      onClick={() => choose(id)}
-                    >
-                      <Brand source={r.site} />
-                    </button>
-                  )
-                })}
-              </div>
+            {rows.length + unavailable.length > 1 ? (
+              <label className="destinations" title={'Reply via ' + label}>
+                <Brand source={site} />
+                <ChevronDown />
+                <select
+                  aria-label="Reply via"
+                  value={recipientId}
+                  onChange={(event) => choose(event.target.value)}
+                >
+                  {rows.map((r) => (
+                    <option key={identity(r).id} value={identity(r).id}>
+                      {labels[r.site || 'whatsapp']}
+                    </option>
+                  ))}
+                  {unavailable.map((a) => (
+                    <option key={a.id} disabled>
+                      {labels[a.site]} · Show in source inbox
+                    </option>
+                  ))}
+                </select>
+              </label>
             ) : (
               <Brand source={site} />
             )}
@@ -230,7 +295,7 @@ function Thread({
               <Send />
             </Action>
           </div>
-          <small>Copy your draft, then paste and send in {label}.</small>
+          {draft.trim() && <small>Copy your draft, then paste and send in {label}.</small>}
         </div>
       ) : (
         <div className="row preview-note">
@@ -259,11 +324,15 @@ export function LiveInbox() {
   const rows = state?.chats ?? []
   const groups = conversations(rows, prefs.groups)
   const filtered = groups.filter((g) =>
-    normalized([g.name, ...g.rows.flatMap((r) => [r.name, r.preview, r.site])].join(' ')).includes(
-      normalized(query),
-    ),
+    normalized(
+      [
+        g.name,
+        ...g.accounts.map((a) => a.name),
+        ...g.rows.flatMap((r) => [r.name, r.preview, r.site]),
+      ].join(' '),
+    ).includes(normalized(query)),
   )
-  const matching = groups.find((g) => g.rows.some((r) => identity(r).id === chatId))
+  const matching = groups.find((g) => g.accounts.some((a) => a.id === chatId))
   const current = matching && !matching.ambiguous ? matching : undefined
   return (
     <div className={'directory live-inbox ' + (chatId ? 'detail' : '')}>
@@ -285,7 +354,7 @@ export function LiveInbox() {
                 if (g !== current) selectChat(identity(row).id)
               }}
             >
-              <Avatar name={g.name} src={row.avatar} />
+              <Avatar name={g.name} src={g.avatar} />
               <span className="copy grow">
                 <span className="row">
                   <span className="name">{g.name}</span>
@@ -293,9 +362,7 @@ export function LiveInbox() {
                   <small>{row.time}</small>
                 </span>
                 <small className="row">
-                  {g.rows.map((r, i) => (
-                    <Brand key={i} source={r.site || 'whatsapp'} />
-                  ))}
+                  <Brand source={row.site || 'whatsapp'} />
                   <span>{row.preview}</span>
                   {g.rows.some((r) => r.unread) && (
                     <i className="unread" aria-label="Unread" role="img" />

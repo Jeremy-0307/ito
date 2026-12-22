@@ -255,7 +255,9 @@ try {
     [...document.querySelectorAll('.bubble > small .brand')].map((el) => el.title).sort(),
     ['Instagram', 'WhatsApp', 'X'],
   )
-  assert.equal(document.querySelectorAll('.destinations button').length, 3)
+  assert.equal(document.querySelectorAll('.destinations option').length, 3)
+  assert.equal(rows()[0].querySelectorAll('.brand').length, 1)
+  assert.equal(document.querySelectorAll('.thread header .brand').length, 0)
   assert.equal(frame(), null)
   document.querySelector('.bubble .shared-post').click()
   await wait(frame, 'open a shared card from the merged chat')
@@ -263,11 +265,11 @@ try {
   await closePost()
   assert.equal(document.querySelectorAll('.bubble').length, 3)
   assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('/reel/AbC/'), false)
-  document.querySelector('button[aria-label="Reply via WhatsApp Web"]').click()
+  const route = document.querySelector('select[aria-label="Reply via"]')
+  route.value = [...route.options].find((o) => o.textContent === 'WhatsApp Web').value
+  route.dispatchEvent(new app.Event('change', { bubbles: true }))
   await wait(
-    () =>
-      document.querySelector('.destinations button[aria-pressed=true] .brand')?.title ===
-      'WhatsApp',
+    () => document.querySelector('.destinations .brand')?.title === 'WhatsApp',
     'choose reply account',
   )
   assert.equal(document.querySelectorAll('.bubble').length, 3)

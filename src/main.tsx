@@ -56,7 +56,14 @@ function Router() {
       navigate(location.hash)
     }
     window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    const syncPrefs = (event: StorageEvent) => {
+      if (event.key === prefsKey && event.storageArea === localStorage) setPrefs(getPrefs())
+    }
+    window.addEventListener('storage', syncPrefs)
+    return () => {
+      window.removeEventListener('hashchange', onHash)
+      window.removeEventListener('storage', syncPrefs)
+    }
   }, [])
   useEffect(() => {
     if (!toast || !ready) return

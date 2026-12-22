@@ -61,3 +61,50 @@ export function profileLink(a: Identity) {
   if (a.site === 'instagram') return 'https://www.instagram.com/' + handle + '/'
   if (a.site === 'x') return 'https://x.com/' + handle
 }
+
+// A user can identify a chat by its exact sidebar title even when the service
+// has scrolled it out of view. Never infer a handle or an X thread ID.
+export function linkPerson(
+  groups: Group[],
+  fields: {
+    whatsapp?: string
+    instagram?: string
+    instagramHandle?: string
+    xHandle?: string
+  },
+  visible: Identity[] = [],
+) {
+  const accounts: Group = []
+  for (const site of ['whatsapp', 'instagram'] as const) {
+    const name = fields[site]?.trim()
+    if (!name) continue
+    const id = 'dm/' + site + '/' + name
+    if (visible.filter((c) => c.id === id).length > 1)
+      throw Error('Multiple chats have this name. Choose a unique chat title.')
+    accounts.push({ site, name, id, dm: true })
+  }
+  for (const site of ['instagram', 'x'] as const) {
+    const input = (site === 'instagram' ? fields.instagramHandle : fields.xHandle)?.trim()
+    if (!input) continue
+    const handle = input.replace(/^@/, '')
+    if (!(site === 'instagram' ? /^(?!\.{1,2}$)[\w.]{1,30}$/ : /^\w{1,15}$/).test(handle))
+      throw Error('Enter a username without a profile URL.')
+    const name = '@' + handle
+    accounts.push({ site, name, id: site + '/' + name })
+  }
+  if (accounts.length < 2) throw Error('Enter at least two accounts for the same person.')
+  const linked = groups.filter((group) =>
+    group.some((a) => accounts.some((other) => other.id === a.id)),
+  )
+  if (linked.length > 1)
+    throw Error('These accounts already belong to different people. Review their links first.')
+  const existing = linked[0] ?? []
+  const merged = [...existing]
+  for (const a of accounts) {
+    if (merged.some((other) => other.id === a.id)) continue
+    if (merged.some((other) => other.site === a.site && !!other.dm === !!a.dm))
+      throw Error('This person already has another account on that service. Unlink it first.')
+    merged.push(a)
+  }
+  return [merged, ...groups.filter((group) => group !== existing)]
+}

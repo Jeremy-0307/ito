@@ -6,6 +6,8 @@ export type Conversation = {
   name: string
   rows: ChatRow[]
   latest: ChatRow
+  accounts: Group
+  avatar?: string
   ambiguous: boolean
 }
 export type Part = { row: ChatRow; line: Line; preview?: boolean }
@@ -76,15 +78,63 @@ export function conversations(rows: ChatRow[], groups: Group[], now = Date.now()
         name: group?.[0].name ?? row.name,
         rows: [row],
         latest: row,
+        accounts: group ?? [account],
+        avatar: row.avatar,
         ambiguous: false,
       })
       continue
     }
     if (existing.rows.some((r) => identity(r).id === account.id)) existing.ambiguous = true
     existing.rows.push(row)
+    existing.avatar ??= row.avatar
     if (time(row) > time(existing.latest)) existing.latest = row
   }
   return [...byPerson.values()].sort((a, b) => time(b.latest) - time(a.latest))
+}
+
+export function stampFor(part: Part, now = Date.now()) {
+  const raw = part.line.time?.trim()
+  const ms = chatTime(raw, now)
+  if (ms === undefined) return { time: raw, day: '' }
+  const date = new Date(ms)
+  const today = new Date(now)
+  const yesterday = new Date(now)
+  yesterday.setDate(today.getDate() - 1)
+  const day =
+    date.toDateString() === today.toDateString()
+      ? 'Today'
+      : date.toDateString() === yesterday.toDateString()
+        ? 'Yesterday'
+        : date.toLocaleDateString('en', {
+            month: 'short',
+            day: 'numeric',
+            ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
+          })
+  const time = raw?.includes(':')
+    ? date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+    : raw
+  return { day, time, ms }
+}
+
+export function messageGroups(parts: Part[], now = Date.now()) {
+  let day = ''
+  let last: ReturnType<typeof stampFor> | undefined
+  return parts.map((part, i) => {
+    const stamp = stampFor(part, now)
+    const previous = parts[i - 1]
+    const divider = stamp.day && day !== stamp.day ? stamp.day : ''
+    if (divider) day = divider
+    const gap = last?.ms !== undefined && stamp.ms !== undefined ? stamp.ms - last.ms : undefined
+    const marker =
+      !!divider ||
+      !previous ||
+      previous.row.site !== part.row.site ||
+      !!part.preview ||
+      !!previous.preview ||
+      (gap === undefined ? !!stamp.time && stamp.time !== last?.time : gap >= 300000)
+    last = stamp
+    return { ...part, divider, marker, time: stamp.time }
+  })
 }
 
 // Merge the streams in order. An undated message stays adjacent to the

@@ -152,3 +152,16 @@ test('X card shares and messages keep their original order without duplicate lin
   assert.equal(lines[1].links[0], 'https://www.youtube.com/watch?v=abcdefghijk')
   await window.close()
 })
+
+test('Instagram shared cards use only large, visible service thumbnails', async () => {
+  const { window, document, run } = fixture(
+    'https://www.instagram.com/direct/t/15/',
+    '<main><h2>Contact</h2><div role="group"><div role="article"><a href="/author/">Author</a><img hidden src="https://images.cdninstagram.com/hidden"><img src="https://example.org/not-a-post"><img src="https://images.cdninstagram.com/shared"></div></div></main>',
+  )
+  for (const img of document.querySelectorAll('img'))
+    img.getBoundingClientRect = () => new window.DOMRect(0, 0, 200, 355)
+  const messages = run(selectedThread, 'instagram', { name: 'Contact' })
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].image, 'https://images.cdninstagram.com/shared')
+  await window.close()
+})

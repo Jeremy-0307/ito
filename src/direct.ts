@@ -15,6 +15,7 @@ export type Line = {
   time?: string
   author?: string
   links?: string[]
+  image?: string
 }
 
 // Chrome injects just this function. Limit both reading and selection to the
@@ -161,7 +162,25 @@ export function selectedThread(
       return
     const body = cardOnly ? '' : text(node)
     const links = cardLinks(cards)
-    if (!body && !links.length) return
+    // A shared Instagram post can be a thumbnail with just an author link.
+    // Read only a rendered attachment, excluding avatars and hidden images.
+    const image =
+      site === 'instagram' && cards.querySelector('a[href]')
+        ? [...cards.querySelectorAll('img')].find((img) => {
+            const rect = img.getBoundingClientRect()
+            return (
+              rect.width >= 100 &&
+              rect.height >= 72 &&
+              !img.closest('[hidden],[inert],[aria-hidden=true],[role=dialog]') &&
+              img.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !==
+                false &&
+              /^https:\/\/[\w.-]+\.(?:cdninstagram\.com|fbcdn\.net)\//.test(
+                img.currentSrc || img.src,
+              )
+            )
+          })
+        : undefined
+    if (!body && !links.length && !image) return
     const box = node.getBoundingClientRect(),
       parent = container.getBoundingClientRect()
     const outgoing = box.left - parent.left > parent.right - box.right
@@ -171,6 +190,7 @@ export function selectedThread(
       time,
       author: outgoing ? undefined : author,
       ...(links.length ? { links } : {}),
+      ...(image ? { image: image.currentSrc || image.src } : {}),
     })
   }
   if (site === 'whatsapp') {
@@ -200,8 +220,11 @@ export function selectedThread(
       return null
     for (const row of main.querySelectorAll<HTMLElement>('[role=group] [role=article]')) {
       const group = row.closest('[role=group]')!
-      const body = row.querySelector<HTMLElement>('[role=presentation] [dir=auto], div[dir=auto]')
-      append(body ?? row, group, text(group.querySelector('time')), undefined, row, !body)
+      const body = row.querySelector<HTMLElement>(
+        '[role=presentation] [dir=auto], div[dir=auto], span[dir=auto]',
+      )
+      const stamp = group.querySelector('time')
+      append(body ?? row, group, stamp?.dateTime || text(stamp), undefined, row, !body)
     }
   } else {
     if (

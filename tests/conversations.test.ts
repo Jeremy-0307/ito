@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chatTime, conversations, timeline } from '../src/conversations.ts'
+import { chatTime, conversations, timeline, messageGroups } from '../src/conversations.ts'
 import type { ChatRow } from '../src/direct.ts'
 import { identity } from '../src/people.ts'
 const wa: ChatRow = {
@@ -50,4 +50,30 @@ test('text is interleaved by time without inventing timestamps or reversing a th
   assert.equal(parts[2].line.time, undefined)
   assert.equal(chatTime('unknown', now), undefined)
   assert.equal(chatTime('12:00 PM', now), now)
+})
+
+test('one timeline groups nearby messages, marking changes of app, day or a five minute gap', () => {
+  const msg = (row: ChatRow, time: string) => ({
+    row,
+    line: { time, text: 'text', outgoing: false },
+  })
+  const view = messageGroups(
+    [
+      msg(wa, '9:00 AM, 10/16/2026'),
+      msg(wa, '9:02 AM, 10/16/2026'),
+      msg(wa, '9:02 AM'),
+      msg(ig, '9:03 AM'),
+      msg(ig, '9:08 AM'),
+    ],
+    now,
+  )
+  assert.deepEqual(
+    view.map((v) => v.marker),
+    [true, false, true, true, true],
+  )
+  assert.deepEqual(
+    view.map((v) => v.divider),
+    ['Yesterday', '', 'Today', '', ''],
+  )
+  assert.equal(view[0].time, '09:00')
 })

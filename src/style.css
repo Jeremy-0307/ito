@@ -1159,13 +1159,13 @@ article .story:empty {
   color: var(--accent);
 }
 .thread header {
-  padding: 18px 0;
+  padding: 17px 0 13px;
   gap: 15px;
   border-bottom: 1px solid var(--line);
-  --avatar: 54px;
+  --avatar: clamp(46px, 4.25vw, 66px);
 }
 .thread header h2 {
-  font-size: clamp(19px, 1.6vw, 24px);
+  font-size: clamp(19px, 1.75vw, 26px);
   font-weight: 600;
 }
 .thread header small {
@@ -1202,14 +1202,15 @@ article .story:empty {
   margin: 12px 0;
 }
 .bubble small {
-  font-size: 13px;
-  margin: 0 3px 5px;
+  font-size: clamp(13px, 1.04vw, 16px);
+  margin: 0 3px 7px;
+  gap: 12px;
 }
 .bubble p {
   white-space: pre-wrap;
   background: var(--raised);
   color: var(--ink);
-  border-radius: 14px 14px 14px 5px;
+  border-radius: 14px;
   padding: 10px 16px;
   font-size: clamp(16px, 1.22vw, 19px);
 }
@@ -1222,7 +1223,7 @@ article .story:empty {
 .sent p {
   background: #2d4e74;
   color: white;
-  border-radius: 14px 14px 5px 14px;
+  border-radius: 14px;
 }
 .preview-note {
   border-top: 1px solid var(--rule);
@@ -1230,16 +1231,17 @@ article .story:empty {
   justify-content: space-between;
 }
 .compose {
-  padding: 14px 0;
+  padding: 14px 0 22px;
 }
 .compose .row {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--raised);
-  padding: 7px 10px 7px 16px;
+  padding: 9px 10px 9px 11px;
   gap: 16px;
 }
 .compose textarea {
+  font-size: clamp(16px, 1.22vw, 19px);
   flex: 1;
   min-width: 0;
   resize: vertical;
@@ -1248,7 +1250,8 @@ article .story:empty {
   border: 0;
   background: transparent;
   color: var(--ink);
-  font: inherit;
+  font-family: inherit;
+  line-height: 1.5;
   outline: none;
 }
 .compose .row:focus-within {
@@ -1358,19 +1361,27 @@ dialog:has(.panel > .photo) {
   overflow: hidden;
 }
 .destinations {
-  display: flex;
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 7px;
+  min-height: 32px;
+  color: var(--muted);
 }
-.destinations button {
-  padding: 7px;
-  border-radius: 7px;
+.destinations select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  opacity: 0;
 }
-.destinations button[aria-pressed='true'] {
-  background: var(--selected);
+.destinations:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
-.destinations button[aria-pressed='true'] .brand {
-  color: var(--accent);
+.destinations .lucide {
+  width: 16px;
 }
 .thread-issue {
   padding: 8px 0;
@@ -1387,9 +1398,6 @@ dialog:has(.panel > .photo) {
 @media (max-width: 680px) {
   .compose .row {
     gap: 5px;
-  }
-  .destinations button {
-    padding: 5px;
   }
   .destinations svg {
     width: 17px;
@@ -1459,5 +1467,84 @@ dialog:has(.post-viewer.youtube) {
 @media (max-width: 480px) {
   .panel:has(.post-viewer) {
     padding-inline: 6px;
+  }
+}
+.manual-link summary {
+  color: var(--accent);
+  cursor: pointer;
+  width: fit-content;
+}
+.manual-link form {
+  margin-top: 14px;
+  gap: 10px;
+}
+
+.live-inbox aside .contact {
+  --avatar: clamp(47px, 5vw, 78px);
+  padding: clamp(10px, 1vw, 15px);
+  gap: clamp(10px, 1.1vw, 17px);
+}
+.live-inbox .contact .name {
+  font-size: clamp(16px, 1.39vw, 21px);
+}
+.live-inbox .contact .copy small {
+  font-size: clamp(14px, 1.15vw, 17px);
+}
+.live-inbox .contact .avatar,
+.thread header .avatar {
+  border-radius: 12px;
+}
+.live-inbox .contact[aria-current] {
+  background: var(--selected);
+}
+.live-inbox .thread .icon > svg,
+.bubble small .brand {
+  width: 21px;
+  height: 21px;
+  font-size: 19px;
+}
+.thread header .icon[aria-expanded='true'] {
+  color: var(--accent);
+}
+.thread .compose .add-post {
+  color: var(--muted);
+  border: none;
+  width: 30px;
+}
+.attach-link {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.attach-link input {
+  background: var(--raised);
+  color: var(--ink);
+  padding: 8px 12px;
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.shared-image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: min(42dvh, 430px);
+  border-radius: 14px;
+  margin-bottom: 4px;
+}
+.shared-image[hidden] {
+  display: none;
+}
+.thread header h2 {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+@media (max-width: 680px) {
+  .live-inbox aside .contact {
+    --avatar: 52px;
+  }
+  .thread .compose {
+    padding: 8px 0;
   }
 }

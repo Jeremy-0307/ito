@@ -116,7 +116,9 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
               <span className="name">{row.name}</span>
               <small className="row">
                 {'person' in row
-                  ? row.person?.accounts.map((a) => <Brand key={a.id} source={a.site} />)
+                  ? [...new Set(row.person?.accounts.map((a) => a.site))].map((site) => (
+                      <Brand key={site} source={site} />
+                    ))
                   : null}
                 {row.info}
               </small>
@@ -156,19 +158,18 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
                   )}
               </div>
             </div>
-            {chatAccounts.map((a) => (
+            {chatAccounts.length > 0 && (
               <button
                 className="primary"
-                key={a.id}
                 onClick={() => {
-                  selectChat(a.id)
+                  selectChat(chatAccounts[0].id)
                   location.hash = 'messages'
                 }}
               >
                 <MessageCircle />
-                Message <Brand source={a.site} />
+                Message
               </button>
-            ))}
+            )}
             {person && (
               <LinkAccounts
                 person={person}

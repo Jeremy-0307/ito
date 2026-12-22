@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Image, Maximize2, X } from 'lucide-react'
 import { embedFor, postFromUrl } from './embeds'
 import { PostViewer } from './PostViewer'
+import { LinkByName } from './LinkAccounts'
 import { Balance, SourceFilter, Original, EntryActions, postTitle } from './Feed'
 import { LiveSources, Shortcuts } from './LivePanel'
 import { Action, Photo, Brand } from './ui'
@@ -247,6 +248,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
         {sheet === 'accounts' && (
           <>
             <h2>Accounts</h2>
+            {live?.inbox && <LinkByName />}
             <LiveSources inbox={live?.inbox} settings />
           </>
         )}
