@@ -21,6 +21,14 @@ While the feed is active, Ito checks loaded posts every 15 seconds. The active i
 
 Live posts mix with saved items without replacing imports. Matching video URLs appear once, and existing channel metadata stays intact. A bookmark keeps a copy without its temporary media URL. Imported WhatsApp archives stay separate from the live inbox.
 
+### Opening posts inside Ito
+
+Select a feed post or a shared link in a chat to open it in Ito. To try a single link without saving it, use the plus button and select Open in Ito. Closing the viewer stops the player. Use Open on the original service when embedding is disabled or you need to sign in.
+
+Ito supports direct links to [Instagram posts and Reels](https://developers.facebook.com/documentation/instagram-platform/oembed), [X posts](https://help.x.com/en/using-x/how-to-embed-a-post) and [YouTube videos](https://support.google.com/youtube/answer/171780?hl=en). Rendering a known link requires no API key or connector. A chat link stays local until selected. The viewer loads one provider frame with the post ID. The provider receives the request and may recognize your browser. YouTube uses its privacy-enhanced player with the Ito origin as referrer. Ito does not pass the rest of the message or thread to the player.
+
+The connector finds items in your signed-in tabs. Embeds cannot discover your personal feed, inboxes or [Watch Later list](https://developers.google.com/youtube/data/reference/rest/v3/playlistItems/list). A shared card needs a direct post URL in the rendered message. Ito does not resolve shortened or redirect links.
+
 ### Chats and linked profiles
 
 Selecting a conversation opens that row in its service and can mark the chat read. Ito checks the selected name or thread path before displaying up to 100 loaded text messages. Media, voice notes and older history remain in the source. The reply control copies a draft to your system clipboard and opens the source conversation. Paste, review and send there.

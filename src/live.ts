@@ -213,7 +213,7 @@ export async function collect(inbox: boolean, windowId?: number): Promise<LiveSt
   const rows = await Promise.all(sites.map((s) => scan(s, inbox, windowId)))
   return {
     version: 4,
-    build: '0.4.1',
+    build: '0.4.2',
     checked: Date.now(),
     library: toLibrary(rows.flatMap((r) => r.posts)),
     chats: rows.flatMap((r) => r.chats),

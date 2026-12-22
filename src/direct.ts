@@ -9,7 +9,13 @@ export type Preview = {
 }
 export type ChatRow = Preview & { site: ChatSite; messages?: Line[] }
 export type ChatTarget = { name: string; tab: number; path?: string }
-export type Line = { text: string; outgoing: boolean; time?: string; author?: string }
+export type Line = {
+  text: string
+  outgoing: boolean
+  time?: string
+  author?: string
+  links?: string[]
+}
 
 // Chrome injects just this function. Limit both reading and selection to the
 // inbox list, including the open shadow root used by X Chat.
@@ -103,14 +109,59 @@ export function selectedThread(
   const { origin, pathname } = location
   const lines: Line[] = []
   const text = (e?: HTMLElement | null) => e?.innerText?.trim() ?? ''
-  function append(node: HTMLElement, container: Element, time?: string, author?: string) {
+  // Some shares are cards with only a linked thumbnail. Limit the scan to
+  // the message itself. Never follow redirects or retain tracking queries.
+  function cardLinks(root: Element) {
+    const found = new Set<string>()
+    for (const a of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (
+        a.protocol !== 'https:' ||
+        a.username ||
+        a.password ||
+        a.port ||
+        a.closest(
+          '[hidden],[inert],[aria-hidden=true],[role=dialog],[contenteditable=true],[data-testid=quoted-message]',
+        ) ||
+        a.checkVisibility?.({ visibilityProperty: true }) === false
+      )
+        continue
+      const host = a.hostname.replace(/^www\./, '')
+      const path = a.pathname
+      const base = a.origin + path
+      if (
+        (host === 'instagram.com' &&
+          /^\/(?!share\/)(?:[\w.]+\/)?(?:p|reels?)\/[\w-]{1,64}\/?$/.test(path)) ||
+        (/^(?:mobile\.)?(?:x|twitter)\.com$/.test(host) &&
+          /^\/(?:\w{1,15}|i\/web)\/status\/\d{1,20}(?:\/(?:photo|video)\/\d+)?\/?$/.test(path)) ||
+        (host === 'youtu.be' && /^\/[\w-]{11}\/?$/.test(path)) ||
+        (/^(?:(?:m|music)\.)?youtube\.com$/.test(host) &&
+          /^\/(?:shorts|live|embed)\/[\w-]{11}\/?$/.test(path))
+      )
+        found.add(base)
+      if (/^(?:(?:m|music)\.)?youtube\.com$/.test(host) && path === '/watch') {
+        const id = /[?&]v=([\w-]{11})(?:&|$)/.exec(a.search)?.[1]
+        if (id) found.add(base + '?v=' + id)
+      }
+      if (found.size === 8) break
+    }
+    return [...found]
+  }
+  function append(
+    node: HTMLElement,
+    container: Element,
+    time?: string,
+    author?: string,
+    cards: Element = node,
+    cardOnly = false,
+  ) {
     if (
       node.closest('[hidden],[inert],[aria-hidden=true],[role=dialog],[contenteditable=true]') ||
       node.checkVisibility?.({ visibilityProperty: true }) === false
     )
       return
-    const body = text(node)
-    if (!body) return
+    const body = cardOnly ? '' : text(node)
+    const links = cardLinks(cards)
+    if (!body && !links.length) return
     const box = node.getBoundingClientRect(),
       parent = container.getBoundingClientRect()
     const outgoing = box.left - parent.left > parent.right - box.right
@@ -119,6 +170,7 @@ export function selectedThread(
       outgoing,
       time,
       author: outgoing ? undefined : author,
+      ...(links.length ? { links } : {}),
     })
   }
   if (site === 'whatsapp') {
@@ -149,7 +201,7 @@ export function selectedThread(
     for (const row of main.querySelectorAll<HTMLElement>('[role=group] [role=article]')) {
       const group = row.closest('[role=group]')!
       const body = row.querySelector<HTMLElement>('[role=presentation] [dir=auto], div[dir=auto]')
-      if (body) append(body, group, text(group.querySelector('time')))
+      append(body ?? row, group, text(group.querySelector('time')), undefined, row, !body)
     }
   } else {
     if (
@@ -169,14 +221,31 @@ export function selectedThread(
     )
     const log = root.querySelector('[role=log]')
     if (!log || text(current?.parentElement).split('\n')[0].trim() !== target.name) return null
-    for (const body of log.querySelectorAll<HTMLElement>('[data-testid^="message-text-"]')) {
-      const holder = body.parentElement?.closest('[data-testid^="message-"]')
+    const visitedCards = new Set<Element>()
+    for (const node of log.querySelectorAll<HTMLElement>(
+      '[data-testid^="message-text-"], a[href]',
+    )) {
+      const holder = node.parentElement?.closest<HTMLElement>(
+        '[data-testid^="message-"]:not([data-testid^="message-text-"])',
+      )
+      const cardOnly = !node.matches('[data-testid^="message-text-"]')
+      if (cardOnly) {
+        if (
+          !holder ||
+          visitedCards.has(holder) ||
+          holder.querySelector('[data-testid^="message-text-"]')
+        )
+          continue
+        visitedCards.add(holder)
+      }
       const meta = [...(holder?.querySelectorAll<HTMLElement>(':scope > span') ?? [])].map(text)
       append(
-        body,
+        node,
         log,
         meta.find((t) => /\d:\d/.test(t)),
         meta[0],
+        holder ?? node,
+        cardOnly,
       )
     }
   }

@@ -14,6 +14,7 @@ import { readThread, openLocal } from './personal'
 import { identity } from './people'
 import { ConnectionStatus, LiveSources, labels } from './LivePanel'
 import { LinkAccounts } from './LinkAccounts'
+import { MessageText } from './PostViewer'
 import type { ChatRow, Line } from './direct'
 import { conversations, timeline, type Conversation, type Part } from './conversations'
 
@@ -188,7 +189,7 @@ function Thread({
               <Brand source={row.site || 'whatsapp'} />
               {[preview ? 'Latest preview' : line.author, line.time].filter(Boolean).join(' · ')}
             </small>
-            <p dir="auto">{line.text}</p>
+            <MessageText text={line.text} links={line.links} />
           </div>
         ))}
       </div>

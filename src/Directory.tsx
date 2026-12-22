@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeft, ArrowUpRight, Import, MessageCircle } from 'lucide-react'
 import { profileLink } from './people'
+import { MessageText } from './PostViewer'
 import { LinkAccounts } from './LinkAccounts'
 import { Action, Avatar, Find, Brand, Photo } from './ui'
 import { normalized } from './data'
@@ -238,7 +239,7 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
                 <small>
                   {line.author} · {line.date}
                 </small>
-                <p>{line.text}</p>
+                <MessageText text={line.text} />
               </div>
             ))}
           </>

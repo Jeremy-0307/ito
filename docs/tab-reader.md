@@ -9,6 +9,8 @@ The optional connector lets the [localhost web app](../README.md) refresh from n
 3. Start Ito with `npm start` and open [the feed](http://127.0.0.1:4197/#feed). Reload existing Ito tabs once after installing or updating the connector. If you want to keep an existing snapshot while testing, open the feed in a new tab instead.
 4. In the same regular window, keep the sources you want open. Select a service in Ito to find its tab or open it. Sign in directly on the service if necessary. Use Accounts for feed tabs and the sliders beside chat search for inbox tabs. Choosing Open missing feeds or Open missing inboxes opens the missing pages in the background.
 
+For an existing installation, update the files in the same folder and click Reload on the Ito Connector card in Chrome. Version 0.4.2 adds direct post links attached to message cards. Links in plain message text work in the web app independently.
+
 | Source | Page that Ito reads |
 | --- | --- |
 | Instagram | [Home](https://www.instagram.com/) and [Direct](https://www.instagram.com/direct/inbox/) |
@@ -23,6 +25,8 @@ The connector selects the most recently accessed eligible tab per source. Chrome
 The extension requests scripting access and host permissions for the four listed sites. The service worker accepts messages only from the active, top-level Ito page at `http://127.0.0.1:4197/` in a regular Chrome window. Use this port only for the trusted Ito build. Chrome's manifest match pattern covers the loopback host. The worker also checks the exact port, page and requested action. It does not grant access to development on port 5173.
 
 Feed requests read up to 50 loaded posts per source. Inbox requests read visible names, timestamps, unread state and short first-line previews. Opening a merged timeline can mark each linked conversation read. The connector selects a matching visible row and checks the active WhatsApp or Instagram header, or the X chat path and label. It returns up to 100 rendered text messages and checks again while the conversation is open. Hidden tabs stop polling. Names can change and duplicate names can prevent matching. When unsure, check the original service. Ito estimates message direction from bubble alignment. It does not load full historical threads or attachments.
+
+For an open chat, the reader also checks message cards for direct links to Instagram, X or YouTube posts. It skips hidden and quoted links. The reader never opens those links. Selecting a shared post in Ito requests the provider's embedded page.
 
 The reply control copies the draft to the system clipboard and opens the matching chat for review. The user pastes and sends in the original service. The connector has no send command.
 

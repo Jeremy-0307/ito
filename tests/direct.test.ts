@@ -127,3 +127,28 @@ test('equal names stay separate until linked and local groups never include mess
   assert.equal(peopleFor(lib, separate(groups, one.id), accounts).length, 3)
   assert.equal(separate(separate(groups, one.id), two.id).length, 0)
 })
+
+test('Instagram shares with just a linked image stay in their message and omit tracking or hidden links', async () => {
+  const { window, run } = fixture(
+    'https://www.instagram.com/direct/t/15/',
+    '<main><h2>Contact</h2><div role="group"><div role="article"><a href="/reel/media/?igsh=abc"><img></a><a hidden href="/p/hidden/">Hidden</a><a href="/direct/t/15/">Inbox</a></div></div></main>',
+  )
+  const lines = run(selectedThread, 'instagram', { name: 'Contact' })
+  assert.equal(lines.length, 1)
+  assert.equal(lines[0].text, '')
+  assert.deepEqual([...lines[0].links], ['https://www.instagram.com/reel/media/'])
+  await window.close()
+})
+
+test('X card shares and messages keep their original order without duplicate links', async () => {
+  const { window, run } = fixture(
+    'https://x.com/i/chat/100-20',
+    '<main><div role="listbox"><div><a role="option" href="/i/chat/100-20"></a><div>Contact</div></div></div><div role="log"><div data-testid="message-1"><a href="/news/status/42?s=ignored"><img></a></div><div data-testid="message-2"><div data-testid="message-text-2">Look</div><a href="https://www.youtube.com/watch?v=abcdefghijk&list=WL">watch</a></div></div></main>',
+  )
+  const lines = run(selectedThread, 'x', { name: 'Contact', path: '/i/chat/100-20' })
+  assert.equal(lines.length, 2)
+  assert.equal(lines[0].links[0], 'https://x.com/news/status/42')
+  assert.equal(lines[1].text, 'Look')
+  assert.equal(lines[1].links[0], 'https://www.youtube.com/watch?v=abcdefghijk')
+  await window.close()
+})

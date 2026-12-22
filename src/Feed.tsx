@@ -25,6 +25,7 @@ import {
   type Weights,
 } from './balance'
 import { names, normalized, clock, type Entry } from './data'
+import { embedFor } from './embeds'
 import { useApp, toggle } from './state'
 import { bookmarked } from './combined'
 import { LiveEmpty, ConnectionStatus, Shortcuts } from './LivePanel'
@@ -209,7 +210,7 @@ export function EntryActions({ item }: { item: Entry }) {
         active={saved}
         onClick={() => {
           const savedUrls = toggle(prefs.saved, item.url)
-          if (live) {
+          if (live || !stored.entries.some((entry) => entry.url === item.url)) {
             // Keep bookmarks only by explicit request. Drop temporary image URLs.
             const kept = (prefs.kept || []).filter((e) => e.url !== item.url)
             if (!saved && !stored.entries.some((entry) => entry.url === item.url))
@@ -276,6 +277,11 @@ function Article({ item }: { item: Entry }) {
     </>
   )
   const title = postTitle(item)
+  const embed = embedFor(item)
+  function openStory() {
+    if (embed && !prefs.viewed.includes(item.url)) update({ viewed: [item.url, ...prefs.viewed] })
+    open(item)
+  }
   const media = !item.restricted && (item.image || (item.video && prefs.thumbnails))
   const fallback = title !== item.title
   return (
@@ -296,8 +302,8 @@ function Article({ item }: { item: Entry }) {
       </header>
       <button
         className="story"
-        aria-label={fallback ? title : undefined}
-        onClick={() => open(item)}
+        aria-label={embed ? 'Open ' + embed.title + ' in Ito' : fallback ? title : undefined}
+        onClick={openStory}
       >
         <span className={fallback && media ? 'media-fallback' : undefined}>{title}</span>
         <Photo item={item} large />
@@ -309,20 +315,32 @@ function Article({ item }: { item: Entry }) {
             {item.likes}
           </span>
         )}
-        <a
-          className="row metric"
-          onClick={() =>
-            update({ viewed: [item.url, ...prefs.viewed.filter((url) => url !== item.url)] })
-          }
-          href={item.url}
-          target="_blank"
-          rel="noreferrer"
-          title={'Open on ' + names[item.source]}
-          aria-label={'Open on ' + names[item.source]}
-        >
-          {item.video || item.reel ? <Play /> : <MessageCircle />}
-          {item.replies}
-        </a>
+        {embed ? (
+          <button
+            className="row metric"
+            aria-label={'View ' + embed.title}
+            title="Open in Ito"
+            onClick={openStory}
+          >
+            {item.video || item.reel ? <Play /> : <MessageCircle />}
+            {item.replies}
+          </button>
+        ) : (
+          <a
+            className="row metric"
+            onClick={() =>
+              update({ viewed: [item.url, ...prefs.viewed.filter((url) => url !== item.url)] })
+            }
+            href={item.url}
+            target="_blank"
+            rel="noreferrer"
+            title={'Open on ' + names[item.source]}
+            aria-label={'Open on ' + names[item.source]}
+          >
+            {item.video || item.reel ? <Play /> : <MessageCircle />}
+            {item.replies}
+          </a>
+        )}
         {prefs.viewed.includes(item.url) && <Check className="seen" />}
         <EntryActions item={item} />
       </footer>

@@ -47,7 +47,12 @@ globalThis.chrome = {
         return
       }
       if (data.action === 'thread') {
-        respond({ ok: true, value: [{ text: 'Thread loaded', outgoing: true }] })
+        respond({
+          ok: true,
+          value: [
+            { text: 'Thread loaded https://youtu.be/abcdefghijk?si=example', outgoing: true },
+          ],
+        })
         return
       }
       if (data.action === 'open') {
@@ -107,6 +112,14 @@ try {
   q('.live-inbox .contact').click()
   await wait(() => calls.at(-1).chat?.name === 'Local', 'open the selected chat')
   await wait(() => q('.bubble.sent')?.textContent.includes('Thread loaded'), 'selected thread')
+  assert.equal(q('iframe'), null)
+  q('.bubble .shared-post').click()
+  await wait(
+    () => q('iframe')?.src === 'https://www.youtube-nocookie.com/embed/abcdefghijk',
+    'shared video',
+  )
+  q('dialog button[aria-label="Close"]').click()
+  await wait(() => !q('iframe') && q('.bubble.sent'), 'return to chat')
   assert.equal(q('article'), null)
   Object.defineProperty(document, 'hidden', { configurable: true, value: true })
   document.dispatchEvent(new app.Event('visibilitychange'))

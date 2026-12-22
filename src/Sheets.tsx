@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, X } from 'lucide-react'
+import { Check, Image, Maximize2, X } from 'lucide-react'
+import { embedFor, postFromUrl } from './embeds'
+import { PostViewer } from './PostViewer'
 import { Balance, SourceFilter, Original, EntryActions, postTitle } from './Feed'
 import { LiveSources, Shortcuts } from './LivePanel'
 import { Action, Photo, Brand } from './ui'
@@ -80,6 +82,8 @@ function Importer({ chat }: { chat: boolean }) {
 function NewLink() {
   const { stored: library, commit, open, notify } = useApp()
   const [error, setError] = useState('')
+  const [url, setUrl] = useState('')
+  const post = postFromUrl(url)
   return (
     <form
       onSubmit={async (e) => {
@@ -102,35 +106,69 @@ function NewLink() {
       <h2>Add link</h2>
       <label>
         Post URL
-        <input name="url" autoFocus type="url" required maxLength={2048} />
+        <input
+          name="url"
+          autoFocus
+          type="url"
+          required
+          maxLength={2048}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
       </label>
       <label>
         Title (optional)
         <input name="label" maxLength={220} />
       </label>
       {error && <p role="alert">{error}</p>}
+      {post && (
+        <button className="secondary" type="button" onClick={() => open(post)}>
+          Open in Ito
+        </button>
+      )}
       <button className="primary">Save to library</button>
     </form>
   )
 }
 
 function Details({ item }: { item: Entry }) {
-  const { open, channels } = useApp()
+  const { open, channels, prefs } = useApp()
+  const [preview, showPreview] = useState(false)
+  const embed = embedFor(item, prefs.light)
+  const viewing = embed && !preview
   return (
     <>
-      <div className="row">
+      <div className="row post-top">
         <Brand source={item.source} />
-        <small>
+        <small className="grow">
           {item.author || channels.get(item.channel || '')} {item.date}
         </small>
+        {embed && (item.image || item.title !== embed.title) && (
+          <Action
+            label={viewing ? 'Show preview' : 'Open in Ito'}
+            onClick={() => showPreview(!preview)}
+          >
+            {viewing ? <Image /> : <Maximize2 />}
+          </Action>
+        )}
+        {embed && <Original item={item} />}
       </div>
-      <h2>{postTitle(item)}</h2>
-      <Photo item={item} large />
+      {viewing ? (
+        <>
+          {item.source === 'youtube' && item.title !== embed.title && <h2>{postTitle(item)}</h2>}
+          <PostViewer embed={embed} />
+        </>
+      ) : (
+        <>
+          <h2>{postTitle(item)}</h2>
+          <Photo item={item} large />
+        </>
+      )}
       {item.description && <p>{item.description}</p>}
       {item.tags?.length ? <small>{item.tags.join(' · ')}</small> : null}
       {item.restricted && <p>Access to this video may be limited.</p>}
       <div className="row">
-        <Original item={item} />
+        {!embed && <Original item={item} />}
         <span className="grow" />
         <EntryActions item={item} />
       </div>

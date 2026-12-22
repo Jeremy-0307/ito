@@ -48,7 +48,7 @@ wa.document.body.insertAdjacentHTML(
 source.push(
   page(
     'https://www.instagram.com/direct/t/234/',
-    '<main><div role="button" tabindex="0"><img><span dir="auto">IG</span><span dir="auto">Instagram preview</span><span dir="auto">5m</span></div><h2>IG</h2><div role="group"><div role="article"><div dir="auto">IG body</div></div></div></main>',
+    '<main><div role="button" tabindex="0"><img><span dir="auto">IG</span><span dir="auto">Instagram preview</span><span dir="auto">5m</span></div><h2>IG</h2><div role="group"><div role="article"><div dir="auto">IG body</div><a href="/reel/AbC/?igsh=unused"><img></a></div></div></main>',
   ),
 )
 source.push(
@@ -181,6 +181,23 @@ try {
     ['Caption', 'Post', 'Title'],
   )
   assert.equal(document.querySelectorAll('input[type=range]').length, 3)
+  const frame = () => document.querySelector('iframe.post-viewer')
+  const closePost = async () => {
+    document.querySelector('dialog button[aria-label="Close"]').click()
+    await wait(() => !document.querySelector('dialog') && !frame(), 'unmount player')
+  }
+  assert.equal(frame(), null)
+  for (const [i, host] of [
+    'www.instagram.com',
+    'platform.twitter.com',
+    'www.youtube-nocookie.com',
+  ].entries()) {
+    document.querySelectorAll('article .story')[i].click()
+    await wait(frame, 'open feed post inside Ito')
+    assert.equal(new URL(frame().src).hostname, host)
+    assert.ok(document.querySelector('dialog a.original'))
+    await closePost()
+  }
   source[1].document.querySelector('[lang]').textContent = 'Updated'
   document.querySelector('button[aria-label="Check tabs now"]').click()
   await wait(() => document.body.innerText.includes('Updated'), 'refresh')
@@ -199,7 +216,10 @@ try {
     rows()
       .find((e) => e.querySelector('.brand').title === ['WhatsApp', 'Instagram', 'X'][idx])
       .click()
-    await wait(() => document.querySelector('.bubble p')?.textContent === body, 'select ' + body)
+    await wait(
+      () => document.querySelector('.bubble p')?.textContent.startsWith(body),
+      'select ' + body,
+    )
     assert.equal(document.querySelectorAll('.bubble').length, 1)
     assert.equal(app.localStorage.getItem('ito.prefs.v1').includes(body), false)
   }
@@ -215,7 +235,7 @@ try {
     'merge conversations',
   )
   assert.deepEqual(
-    [...document.querySelectorAll('.bubble .brand')].map((el) => el.title),
+    [...document.querySelectorAll('.bubble > small .brand')].map((el) => el.title),
     ['WhatsApp', 'X'],
   )
   document.querySelector('.thread header button[aria-expanded]').click()
@@ -231,12 +251,18 @@ try {
     () => rows().length === 1 && document.querySelectorAll('.bubble:not(.preview)').length === 3,
     'merge all three inboxes',
   )
-  assert.deepEqual([...document.querySelectorAll('.bubble .brand')].map((el) => el.title).sort(), [
-    'Instagram',
-    'WhatsApp',
-    'X',
-  ])
+  assert.deepEqual(
+    [...document.querySelectorAll('.bubble > small .brand')].map((el) => el.title).sort(),
+    ['Instagram', 'WhatsApp', 'X'],
+  )
   assert.equal(document.querySelectorAll('.destinations button').length, 3)
+  assert.equal(frame(), null)
+  document.querySelector('.bubble .shared-post').click()
+  await wait(frame, 'open a shared card from the merged chat')
+  assert.equal(frame().src, 'https://www.instagram.com/reel/AbC/embed/captioned/')
+  await closePost()
+  assert.equal(document.querySelectorAll('.bubble').length, 3)
+  assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('/reel/AbC/'), false)
   document.querySelector('button[aria-label="Reply via WhatsApp Web"]').click()
   await wait(
     () =>
