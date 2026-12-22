@@ -78,3 +78,23 @@ test('a slow first scroll resumes at the visible edge, never a missing anchor', 
   )
   assert.deepEqual(calls, ['a', undefined, undefined])
 })
+
+test('a transient X scroll reset retries the saved ID without accepting an unrelated page', async () => {
+  const old = saved.map((m) => ({ ...m, threadKey: '/i/chat/1-2' }))
+  const calls: (string | undefined)[] = []
+  const result = await findEarlier(
+    old,
+    async (before) => {
+      calls.push(before)
+      return calls.length === 1 ? null : page('earlier', 'a')
+    },
+    active,
+  )
+  assert.deepEqual(calls, ['a', 'a'])
+  assert.deepEqual(result, page('earlier', 'a'))
+  let attempts = 0
+  await assert.rejects(
+    findEarlier(old, async () => (++attempts === 1 ? null : page('another')), active),
+  )
+  assert.equal(attempts, 2)
+})

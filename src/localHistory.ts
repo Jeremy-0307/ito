@@ -3,6 +3,7 @@ import { chatTime } from './conversations.ts'
 import type { ChatRow, Line } from './direct.ts'
 import { postFromUrl } from './embeds.ts'
 
+type Capture = 'refresh' | 'earlier'
 type SavedRow = ChatRow & { threadKey: string }
 const store = createStore('ito-history-v1', 'threads')
 const limit = 2500
@@ -38,23 +39,60 @@ function windowKey(lines: Line[]) {
 // Provider IDs distinguish separate messages with identical content and
 // let edits replace the right occurrence. Without IDs, compare ordered runs.
 function fingerprint(line: Line) {
-  return line.id
-    ? 'id:' + line.id
-    : JSON.stringify([line.time, line.outgoing, line.author, line.text, line.links])
+  if (line.id) return 'id:' + line.id
+  // Live Instagram cards can carry only an image. Its signature can change
+  // on every render. Compare paths in memory, never persist them.
+  const image =
+    line.image && !line.links?.length && URL.canParse(line.image)
+      ? new URL(line.image).pathname
+      : undefined
+  return JSON.stringify([
+    line.time || null,
+    line.outgoing,
+    line.author || null,
+    line.text,
+    line.links,
+    image,
+  ])
 }
 
-function overlap(a: string[], b: string[]) {
+function withoutImage(line: Line) {
+  if (line.image && !line.id && line.text) return fingerprint({ ...line, image: undefined })
+}
+
+function overlap(
+  a: string[],
+  b: string[],
+  capture: Capture,
+  bareA?: (string | undefined)[],
+  bareB?: (string | undefined)[],
+) {
   // Find the longest boundary match, including windows fully inside one another.
+  // Equal-length runs of repeated replies can match both ends of a thread.
   let best = 0
   let offset
-  for (let start = a.length - 1; start > -b.length; start--) {
+  for (let n = 1; n < a.length + b.length; n++) {
+    const start = capture === 'earlier' ? n - b.length : a.length - n
     const left = Math.max(0, start)
     const right = Math.max(0, -start)
     const size = Math.min(a.length - left, b.length - right)
     if (size <= best) continue
+    // A lone repeated reply at the newest edge is too weak to reverse an
+    // explicit request for older messages. A provider ID is authoritative.
+    if (capture === 'earlier' && start > 0 && size === 1 && b.length > 1 && !b[0].startsWith('id:'))
+      continue
     let i = 0
-    while (i < size && a[left + i] === b[right + i]) i++
-    if (i === size) {
+    let exact = false
+    while (i < size) {
+      const x = left + i,
+        y = right + i
+      // Cached rows omit thumbnails. Recover them only beside an exact
+      // match, and never equate two different live images by author.
+      if (a[x] === b[y]) exact = true
+      else if (bareA?.[x] !== b[y] && bareB?.[y] !== a[x]) break
+      i++
+    }
+    if (i === size && exact) {
       best = size
       offset = start
       if (size === Math.min(a.length, b.length)) break
@@ -63,45 +101,85 @@ function overlap(a: string[], b: string[]) {
   return offset
 }
 
-export function mergeHistory(old: Line[], incoming: Line[]): Line[] {
+function positions(keys: string[]) {
+  const unique = new Map<string, number>()
+  keys.forEach((key, i) => unique.set(key, unique.has(key) ? -1 : i))
+  return unique
+}
+
+// A card can finish rendering between two texts after we first see them.
+// Prefer real IDs. Without them, require two distinct, unambiguous matches
+// in the same order before inferring where a gap belongs.
+function anchors(a: string[], b: string[]) {
+  const old = positions(a)
+  const fresh = positions(b)
+  const pairs: [number, number][] = []
+  for (const [key, j] of fresh) {
+    const i = old.get(key)
+    if (i !== undefined && i >= 0 && j >= 0) pairs.push([i, j])
+  }
+  const ids = pairs.filter(([i]) => a[i].startsWith('id:'))
+  if (ids.length) return ids
+  return pairs.length >= 2 && pairs.every(([i], n) => !n || pairs[n - 1][0] < i) ? pairs : []
+}
+
+function join(
+  old: Line[],
+  incoming: Line[],
+  capture: Capture,
+  sameThread: boolean,
+  gaps = true,
+): Line[] {
+  if (!old.length) return incoming
+  if (!incoming.length) return old
+  const a = old.map(fingerprint)
+  const b = incoming.map(fingerprint)
+  const cards = sameThread && (old.some((m) => m.image) || incoming.some((m) => m.image))
+  const start = overlap(
+    a,
+    b,
+    capture,
+    cards ? old.map(withoutImage) : undefined,
+    cards ? incoming.map(withoutImage) : undefined,
+  )
+  if (start !== undefined) {
+    const page = cards
+      ? incoming.map((m, i) => {
+          const known = old[start + i]
+          return !m.id && !m.image && known?.image ? { ...m, image: known.image } : m
+        })
+      : incoming
+    return [...old.slice(0, Math.max(0, start)), ...page, ...old.slice(start + incoming.length)]
+  }
+  if (!sameThread) return incoming
+  if (gaps) {
+    const combined: Line[] = []
+    let left = 0
+    let right = 0
+    for (const [i, j] of anchors(a, b)) {
+      if (i < left) continue
+      combined.push(
+        ...join(old.slice(left, i), incoming.slice(right, j), capture, true, false),
+        incoming[j],
+      )
+      left = i + 1
+      right = j + 1
+    }
+    if (left)
+      return combined.concat(join(old.slice(left), incoming.slice(right), capture, true, false))
+  }
+  const first = chatTime(old[0].time)
+  const end = chatTime(incoming.at(-1)?.time)
+  return capture === 'earlier' || (first !== undefined && end !== undefined && end < first)
+    ? [...incoming, ...old]
+    : [...old, ...incoming]
+}
+
+export function mergeHistory(old: Line[], incoming: Line[], capture: Capture = 'refresh'): Line[] {
   const prior = windowKey(old)
   const next = windowKey(incoming)
   check(!prior || !next || prior === next)
-  if (!incoming.length) return old.slice(-limit)
-  const start = overlap(old.map(fingerprint), incoming.map(fingerprint))
-  let combined: Line[]
-  if (start !== undefined) {
-    combined = [
-      ...old.slice(0, Math.max(0, start)),
-      ...incoming,
-      ...old.slice(start + incoming.length),
-    ]
-  } else if (prior && prior === next) {
-    // A previously missing row may appear between two known IDs.
-    const positions = new Map(old.map((m, i) => [m.id, i]))
-    let left = 0
-    let right = 0
-    combined = []
-    for (const [i, m] of incoming.entries()) {
-      const match = m.id ? positions.get(m.id) : undefined
-      if (match === undefined || match < left) continue
-      combined.push(...old.slice(left, match), ...incoming.slice(right, i + 1))
-      left = match + 1
-      right = i + 1
-    }
-    if (left) combined.push(...old.slice(left), ...incoming.slice(right))
-    else {
-      const first = chatTime(old[0].time)
-      const end = chatTime(incoming.at(-1)?.time)
-      combined =
-        first !== undefined && end !== undefined && end < first
-          ? [...incoming, ...old]
-          : [...old, ...incoming]
-    }
-  } else {
-    // No shared identity or overlap to associate two unrelated snapshots.
-    combined = incoming
-  }
+  const combined = join(old, incoming, capture, !!prior && prior === next)
   const edits = new Map(incoming.filter((m) => m.id).map((m) => [m.id, m]))
   const seen = new Set<string>()
   const result: Line[] = []
@@ -144,6 +222,19 @@ function clean(line: Line, threadKey: string): Line {
   }
 }
 
+// Compare the exact persisted projection inside the write transaction.
+// A separate Ito tab may have added messages or edited one in the meantime.
+function mirrorsStored(previous: Line[], old: Line[], threadKey: string) {
+  if (previous.length < old.length) return false
+  let i = 0
+  for (const line of previous) {
+    const item = clean(line, threadKey)
+    if (!item.text && !item.links?.length) continue
+    if (JSON.stringify(item) !== JSON.stringify(old[i++])) return false
+  }
+  return i === old.length
+}
+
 export async function loadHistory(row: ChatRow, threadKey?: string): Promise<Line[]> {
   const key = verifiedKey(row, threadKey)
   if (!key) return []
@@ -173,7 +264,12 @@ async function identifyPage(db: IDBObjectStore, lines: Line[]) {
   return [...matched][0] ?? 'window/' + ids[0]
 }
 
-export async function saveHistory(row: ChatRow, lines: Line[]): Promise<Line[]> {
+export async function saveHistory(
+  row: ChatRow,
+  lines: Line[],
+  capture: Capture = 'refresh',
+  previous: Line[] = [],
+): Promise<Line[]> {
   if (!lines.length) return lines
   const confirmed = windowKey(lines)
   const direct = verifiedKey(row, confirmed)
@@ -182,6 +278,15 @@ export async function saveHistory(row: ChatRow, lines: Line[]): Promise<Line[]> 
     !direct &&
     lines.every((line) => line.id && /^[A-Za-z0-9_-]{16,128}$/.test(line.id))
   if (!opaque && (!direct || (!confirmed && !(row.site === 'x' && row.path)))) return lines
+
+  // Older pages and normal reads can each contain image-only cards. Keep
+  // those on screen until the conversation closes, scoped to its exact URL.
+  const liveCards =
+    row.site === 'instagram' &&
+    confirmed &&
+    previous.some((line) => line.image) &&
+    windowKey(previous) === confirmed
+  if (liveCards) lines = mergeHistory(previous, lines, capture)
 
   return store('readwrite', async (db) => {
     const threadKey = direct ?? (await identifyPage(db, lines))
@@ -211,9 +316,15 @@ export async function saveHistory(row: ChatRow, lines: Line[]): Promise<Line[]> 
       pending = []
     }
     const last = fresh.at(-1)
-    if (!last) return [...old, ...pending].slice(-limit)
+    if (!last)
+      return (capture === 'earlier' ? [...pending, ...old] : [...old, ...pending]).slice(-limit)
     live.get(last)!.push(...pending)
-    const merged = mergeHistory(old, fresh)
+    // Matching again after removing images can split an already verified
+    // sequence of repeated authors. Only reconcile if storage has changed.
+    const merged =
+      liveCards && mirrorsStored(previous, old, threadKey)
+        ? fresh
+        : mergeHistory(old, fresh, capture)
     if (opaque) {
       const retained = new Set(merged.map((m) => m.id))
       for (const m of old) if (m.id && !retained.has(m.id)) db.delete(anchorKey(m.id))

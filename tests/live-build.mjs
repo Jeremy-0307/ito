@@ -155,8 +155,8 @@ const other = await new Promise((resolve) =>
 )
 assert.equal(other.value.library.entries.length, 0)
 assert.equal(calls.length, 0)
-// Only an active inbox may page an already-selected WhatsApp thread.
-assert.equal(manifest.version, '0.5.0')
+// Only an active inbox may page an already-selected thread.
+assert.equal(manifest.version, '0.6.0')
 const historyRequest = {
   action: 'older-thread',
   site: 'whatsapp',
@@ -190,10 +190,108 @@ assert.equal(pageResult.value[0].threadKey, 'whatsapp/fixture@test')
 assert.deepEqual(calls, [3])
 panel.firstElementChild.remove()
 calls.length = 0
+
+// Exercise the built service worker's allowlist and the injected list
+// readers. A feed, another service or a different window must not be read.
+const indexChats = (site, tab, from = inboxSender) =>
+  new Promise((resolve) => external({ action: 'index-chats', site, tab }, from, resolve))
+const otherWindow = { ...inboxSender, tab: { active: true, windowId: 9 } }
+assert.equal((await indexChats('youtube', 2)).ok, false)
+assert.equal((await indexChats('instagram', 4, sender())).ok, false)
+assert.equal((await indexChats('x', 4)).value, null)
+assert.equal((await indexChats('instagram', 0)).value, null)
+assert.equal((await indexChats('x', 5, otherWindow)).value, null)
+const igPage = {
+  site: 'instagram',
+  chat: { name: 'IG', tab: 4 },
+  loaded: 1,
+  threadKey: '/direct/t/234',
+  before: undefined,
+}
+const xPage = {
+  site: 'x',
+  chat: { name: 'Contact', tab: 5, path: '/i/chat/111-222' },
+  loaded: 1,
+  threadKey: '/i/chat/111-222',
+  before: 'message-abc',
+}
+for (const request of [igPage, xPage]) {
+  assert.equal((await history({ ...request, threadKey: undefined })).ok, false)
+  assert.equal((await history(request, otherWindow)).value, null)
+  for (const loaded of [-1, 1.25, '1', 2501]) {
+    assert.equal((await history({ ...request, loaded })).ok, false)
+  }
+}
+assert.equal((await history({ ...xPage, threadKey: '/i/chat/other' })).ok, false)
+assert.equal((await history({ ...igPage, threadKey: '/direct/inbox/' })).ok, false)
+assert.deepEqual(calls, [])
+
+const igList = await indexChats('instagram', 4)
+const xList = await indexChats('x', 5)
+assert.deepEqual(
+  igList.value.map(({ site, name, preview }) => [site, name, preview]),
+  [['instagram', 'IG', 'Instagram preview']],
+)
+assert.deepEqual(
+  xList.value.map(({ site, name, path }) => [site, name, path]),
+  [['x', 'Contact', xPage.chat.path]],
+)
+assert.deepEqual(calls, [4, 5])
+
+// The real Instagram panel may only expose a sequence of text, while
+// X exposes message IDs. Both fixtures prepend a row only when scrolled.
+const igPanel = source[4].document.querySelector('[role=group]')
+const xPanel = source[5].document.querySelector('[role=log]')
+function simulatePaging(panel, message) {
+  let pages = 0
+  panel.style.overflowY = 'auto'
+  Object.defineProperties(panel, {
+    clientHeight: { value: 500 },
+    scrollHeight: { value: 2000 },
+    scrollTop: {
+      get: () => 0,
+      set: (value) => {
+        assert.ok(value < 0)
+        panel.insertAdjacentHTML('afterbegin', message(++pages))
+      },
+    },
+  })
+  return () => pages
+}
+const igScrolls = simulatePaging(
+  igPanel,
+  (n) => `<div role="article"><span dir="auto">Earlier IG ${n}</span></div>`,
+)
+const xScrolls = simulatePaging(
+  xPanel,
+  (n) =>
+    `<div data-testid="message-${n}"><div data-testid="message-text-${n}">Earlier X ${n}</div></div>`,
+)
+assert.equal((await history({ ...igPage, threadKey: '/direct/t/235' })).value, null)
+assert.equal((await history({ ...xPage, chat: { ...xPage.chat, name: 'Other' } })).value, null)
+assert.deepEqual([igScrolls(), xScrolls()], [0, 0])
+for (const [request, element, site] of [
+  [igPage, igPanel, 'IG'],
+  [xPage, xPanel, 'X'],
+]) {
+  const result = await history(request)
+  assert.equal(result.ok, true)
+  assert.deepEqual(
+    result.value.map((m) => m.text),
+    ['Earlier ' + site + ' 1', site + ' body'],
+  )
+  assert.ok(result.value.every((m) => m.threadKey === request.threadKey))
+  element.firstElementChild.remove()
+}
+assert.deepEqual([igScrolls(), xScrolls()], [1, 1])
+calls.length = 0
+const requests = []
 globalThis.chrome = {
   runtime: {
     sendMessage(id, data, respond) {
       assert.equal(id, connectorId)
+      if (['index-chats', 'older-thread'].includes(data.action))
+        requests.push(structuredClone(data))
       external(data, sender(), (reply) => respond(structuredClone(reply)))
     },
   },
@@ -377,6 +475,68 @@ try {
     () => rows().length === 3 && document.querySelectorAll('.bubble').length === 1,
     'split conversations',
   )
+  // Re-link only the two direct inboxes and exercise the actual React
+  // controls. Catch duplicate overlap and accidentally paging both sources.
+  const discover = document.querySelector('.live-inbox .more-chats')
+  discover.click()
+  await wait(
+    () =>
+      requests.length === 2 &&
+      document.body.textContent.includes('Instagram 1 · X 1') &&
+      !discover.disabled,
+    'scan both direct inboxes',
+  )
+  assert.deepEqual(requests.splice(0), [
+    { action: 'index-chats', site: 'instagram', tab: 4 },
+    { action: 'index-chats', site: 'x', tab: 5 },
+  ])
+  rows()
+    .find((e) => e.querySelector('.brand').title === 'X')
+    .click()
+  await wait(() => document.querySelector('.bubble p')?.textContent === 'X body', 'choose X chat')
+  document.querySelector('.thread header button[aria-haspopup]').click()
+  await wait(igChat, 're-link Instagram')
+  igChat().click()
+  const texts = () => [...document.querySelectorAll('.bubble p')].map((el) => el.textContent).sort()
+  const historyButton = (name) =>
+    document.querySelector(
+      '.history-actions button[title="Load earlier messages from ' + name + '"]',
+    )
+  await wait(
+    () => rows().length === 2 && document.querySelectorAll('.history-source').length === 2,
+    'render history controls',
+  )
+  const all = 'all linked chats'
+  for (const [name, expectedSite] of [
+    ['Instagram', 'instagram'],
+    ['Twitter (X)', 'x'],
+  ]) {
+    const before = texts().length
+    historyButton(name).click()
+    await wait(() => texts().length === before + 1 && !historyButton(name).disabled, 'page ' + name)
+    assert.equal(requests.length, 1)
+    const request = requests.pop()
+    assert.equal(request.site, expectedSite)
+    assert.equal(request.loaded, 1)
+    assert.equal(
+      request.threadKey,
+      expectedSite === 'instagram' ? igPage.threadKey : xPage.threadKey,
+    )
+    assert.deepEqual([igScrolls(), xScrolls()], [2, expectedSite === 'instagram' ? 1 : 2])
+  }
+  assert.deepEqual(texts(), ['Earlier IG 2', 'Earlier X 2', 'IG body Instagram reel', 'X body'])
+  historyButton(all).click()
+  await wait(() => texts().length === 6 && !historyButton(all).disabled, 'page both linked chats')
+  assert.deepEqual(requests.map((r) => r.site).sort(), ['instagram', 'x'])
+  assert.ok(requests.every((r) => r.loaded === 2))
+  assert.deepEqual(texts(), [
+    'Earlier IG 2',
+    'Earlier IG 3',
+    'Earlier X 2',
+    'Earlier X 3',
+    'IG body Instagram reel',
+    'X body',
+  ])
   assert.equal(document.querySelector('article'), null)
   assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('Private'), false)
   app.location.hash = '#saved'
@@ -386,7 +546,7 @@ try {
   )
   assert.equal(document.body.innerText.includes('Private'), false)
   console.log(
-    'Compiled connector and localhost UI passed isolated feed, update, bookmark and inbox checks.',
+    'Compiled connector and localhost UI passed feed, bookmark, merged inbox, discovery and paging checks.',
   )
 } finally {
   Object.defineProperty(document, 'hidden', { value: true })

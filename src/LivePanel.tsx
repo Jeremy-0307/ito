@@ -21,22 +21,33 @@ const errors = {
 
 export function MoreChats() {
   const { live, notify } = useApp()
-  if (!live?.inbox || live.snapshot || live.state?.sources.whatsapp?.status !== 'ready') return null
-  if (live.state.build !== '0.5.0') return null
+  if (!live?.inbox || live.snapshot || !live.searchable.length) return null
   return (
     <button
       className="quiet more-chats"
       disabled={live.scanning}
       onClick={async () => {
         try {
-          const count = await live.moreChats()
-          if (count) notify(count + ' WhatsApp chats available')
+          const counts = await live.moreChats()
+          if (counts)
+            notify(
+              counts
+                .map(
+                  ({ site, count }) =>
+                    (site === 'x' ? 'X' : site === 'whatsapp' ? 'WhatsApp' : 'Instagram') +
+                    ' ' +
+                    (count ?? 'unavailable'),
+                )
+                .join(' · '),
+            )
         } catch {
-          notify('Could not read the WhatsApp list. Check that WhatsApp Web is open.')
+          notify('Couldn’t read the chat lists. Check the open inbox tabs.')
         }
       }}
     >
-      <Brand source="whatsapp" />
+      {live.searchable.map((site) => (
+        <Brand key={site} source={site} />
+      ))}
       {live.scanning ? 'Reading chats…' : 'Find more chats'}
     </button>
   )
@@ -178,6 +189,10 @@ export function LiveSources({ inbox = false, settings = false }) {
       )}
       {sites.map((site) => {
         const status = live.state?.sources[site]
+        const count =
+          inbox && status?.status === 'ready'
+            ? live.directory.filter((r) => r.site === site && !r.cached).length
+            : (status?.count ?? 0)
         return (
           <button
             key={site}
@@ -191,9 +206,9 @@ export function LiveSources({ inbox = false, settings = false }) {
             <span className="grow" />
             <small className={'source-' + status?.status}>
               {status?.status === 'ready'
-                ? status.count +
+                ? count +
                   (inbox ? ' chat' : site === 'youtube' ? ' video' : ' post') +
-                  (status.count === 1 ? '' : 's')
+                  (count === 1 ? '' : 's')
                 : status
                   ? errors[status.status]
                   : 'Open'}

@@ -42,12 +42,16 @@ function Reader({
   row,
   tab,
   report,
+  previous,
+  paging,
   attempted,
   retry,
 }: {
   attempted: Set<string>
   retry: number
   row: ChatRow
+  previous?: Line[]
+  paging: boolean
   tab?: number
   report: (id: string, result: Result) => void
 }) {
@@ -57,13 +61,14 @@ function Reader({
   const refreshDirectory = live?.reloadHistory
   const save = useEffectEvent(async (lines: Line[]) => {
     try {
-      return await saveHistory(row, lines)
+      return await saveHistory(row, lines, 'refresh', previous)
     } catch {
       notify('Could not save this window. Showing the current messages only.')
       return lines
     }
   })
   const indexed = useEffectEvent(() => !!row.indexed)
+  const busy = useEffectEvent(() => paging || !!live?.scanning)
   const local = row.cached && row.threadKey
   useEffect(() => {
     let stopped = false
@@ -87,6 +92,9 @@ function Reader({
     async function read(first: boolean) {
       if (stopped || document.hidden) return
       try {
+        // An in-progress scan or backfill can temporarily replace the source
+        // rows. Let that action commit first, then refresh the stable page.
+        if (!first && busy()) return
         // WhatsApp changes its active row's tabindex. Read an already-open
         // thread directly instead of clicking the contact a second time.
         let lines = await readThread(site, target, false)
@@ -94,7 +102,7 @@ function Reader({
           attempted.add(key)
           if (lines === null) lines = await readThread(site, target, true, indexed())
         }
-        if (stopped || document.hidden) return
+        if (stopped || document.hidden || (!first && busy())) return
         if (!Array.isArray(lines)) {
           last = ''
           report(id, null)
@@ -185,11 +193,17 @@ function Thread({
       return [{ row, preview: true, line: { text: row.preview, time: row.time, outgoing: false } }]
     }),
   )
-  const wa = rows.find((r) => r.site === 'whatsapp' && tabFor(r) !== undefined)
-  const waResponse = wa && responses[identity(wa).id]
   const [loading, setLoading] = useState(false)
   const [hint, setHint] = useState('')
-  useEffect(() => setHint(''), [waResponse?.lines.length])
+  const sourceKey = (row: ChatRow) =>
+    responses[identity(row).id]?.lines[0]?.threadKey ?? live?.state?.sources[row.site]?.activePath
+  const pageable = rows.filter((row) => {
+    const response = responses[identity(row).id]
+    if (!response?.verified || tabFor(row) === undefined || !live?.searchable.includes(row.site))
+      return false
+    return row.site === 'whatsapp' ? !!response.lines.length : !!sourceKey(row)
+  })
+  useEffect(() => setHint(''), [lines.length])
   const position = useRef<{ height: number; top: number } | null>(null)
   const bottom = useRef(true)
   const alive = useRef(true)
@@ -199,33 +213,52 @@ function Thread({
     },
     [],
   )
-  async function earlier() {
+  async function earlier(sources: ChatRow[]) {
     const view = list.current
-    if (!wa || !waResponse?.verified || !view || loading || position.current) return
-    const tab = tabFor(wa)
-    if (tab === undefined) return
-    const previous = waResponse.lines
-    if (previous.length >= 2500) return setHint('Local history limit reached.')
+    if (!sources.length || !view || loading || position.current) return
     position.current = { height: view.scrollHeight, top: view.scrollTop }
     bottom.current = false
     setLoading(true)
     setHint('')
+    const active = () => alive.current && !document.hidden
+    async function readPage(row: ChatRow) {
+      const id = identity(row).id
+      const tab = tabFor(row)
+      const previous = responses[id].lines
+      const label = labels[row.site]
+      const threadKey = sourceKey(row)
+      if (tab === undefined) return
+      if (previous.length >= 2500) return label + ' reached the local history limit.'
+      const target = { tab, name: row.name, ...(row.path ? { path: row.path } : {}) }
+      try {
+        const page = await findEarlier(
+          previous,
+          (before) => olderThread(row.site, target, previous.length, threadKey, before),
+          active,
+        )
+        if (!active()) return
+        if (!page) return 'Select again to continue through saved ' + label + ' messages.'
+        if (!page.length) return 'No earlier messages loaded from ' + label + '.'
+        if (row.site !== 'whatsapp' && page.some((m) => m.threadKey !== threadKey)) throw Error()
+        const saved = await saveHistory(row, page, 'earlier', previous)
+        if (!active()) return
+        const result = saved.some((m) => m.threadKey)
+          ? saved
+          : mergeHistory(previous, page, 'earlier')
+        report(id, result)
+        if (result.length <= previous.length) return 'No additional messages from ' + label + '.'
+      } catch {
+        return 'Couldn’t verify the earlier messages in ' + label + '. Check the source chat.'
+      }
+    }
     try {
-      const target = { tab, name: wa.name }
-      const active = () => alive.current && !document.hidden
-      const page = await findEarlier(previous, (before) => olderThread(target, before), active)
-      if (!active()) return
-      if (!page) return setHint('Still moving through saved messages. Select again to continue.')
-      if (!page.length) return setHint('No earlier text loaded. Check WhatsApp Web or try again.')
-      const saved = await saveHistory(wa, page)
-      const result = saved.some((m) => m.threadKey) ? saved : mergeHistory(previous, page)
-      if (!alive.current || document.hidden) return
-      report(identity(wa).id, result)
-      if (result.length <= previous.length) setHint('No additional text loaded.')
-    } catch {
-      setHint('Couldn’t verify this page. Open the same chat in WhatsApp Web and retry.')
+      const notes = await Promise.all(sources.map(readPage))
+      if (active()) {
+        live?.reloadHistory()
+        setHint(notes.filter(Boolean).join(' '))
+      }
     } finally {
-      setLoading(false)
+      if (alive.current) setLoading(false)
     }
   }
   useLayoutEffect(() => {
@@ -263,6 +296,8 @@ function Thread({
         return source === undefined && !row.cached ? null : (
           <Reader
             row={row}
+            previous={responses[id]?.lines}
+            paging={loading}
             tab={source}
             key={id}
             report={report}
@@ -334,12 +369,36 @@ function Thread({
           bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
         }}
       >
-        {!!waResponse?.verified && !!waResponse.lines.length && live?.state?.build === '0.5.0' && (
+        {!!pageable.length && (
           <div className="history-control">
-            <button className="quiet" disabled={loading} onClick={() => void earlier()}>
-              <Brand source="whatsapp" />
-              {loading ? 'Loading…' : 'Earlier messages'}
-            </button>
+            <div className="history-actions">
+              <button
+                className="quiet"
+                disabled={loading}
+                onClick={() => void earlier(pageable)}
+                title={
+                  pageable.length === 1
+                    ? 'Load earlier messages from ' + labels[pageable[0].site]
+                    : 'Load earlier messages from all linked chats'
+                }
+              >
+                {pageable.length === 1 && <Brand source={pageable[0].site} />}
+                {loading ? 'Loading…' : 'Earlier messages'}
+              </button>
+              {pageable.length > 1 &&
+                pageable.map((r) => (
+                  <button
+                    key={identity(r).id}
+                    className="quiet history-source"
+                    disabled={loading}
+                    title={'Load earlier messages from ' + labels[r.site]}
+                    aria-label={'Load earlier messages from ' + labels[r.site]}
+                    onClick={() => void earlier([r])}
+                  >
+                    <Brand source={r.site} />
+                  </button>
+                ))}
+            </div>
             {hint && <small role="status">{hint}</small>}
           </div>
         )}

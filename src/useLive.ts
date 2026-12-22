@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useEffectEvent, useState, useMemo } from 'react'
+import { useCallback, useEffect, useEffectEvent, useState, useMemo, useRef } from 'react'
 import { identity, type Identity } from './people'
-import type { ChatRow, LiveState } from './live'
-import { ConnectorRefusal, personal, scanLocal, indexWhatsApp } from './personal'
+import { messengers, type ChatRow, type LiveState } from './live'
+import type { ChatSite } from './direct'
+import { ConnectorRefusal, personal, scanLocal, indexChats } from './personal'
 import { listHistory } from './localHistory'
 import { inboxDirectory } from './inboxDirectory'
 import { parseSnapshot } from './snapshot'
@@ -14,7 +15,9 @@ export function useLive(inbox: boolean, chatId = '') {
   const [feed, keep] = useState<LiveState['library']>()
   const [state, setState] = useState<LiveState>()
   const [history, setHistory] = useState<ChatRow[]>([])
-  const [scanned, setScanned] = useState<{ tab: number; rows: ChatRow[] }>()
+  type Scan = { site: ChatSite; tab: number; rows: ChatRow[] }
+  const [scanned, setScanned] = useState<Scan[]>([])
+  const scanInProgress = useRef(false)
   const [scanning, scanningNow] = useState(false)
   const [visible, show] = useState(!document.hidden)
   const [historyIssue, warn] = useState(false)
@@ -30,18 +33,33 @@ export function useLive(inbox: boolean, chatId = '') {
   useEffect(() => {
     if (personal && inbox && visible) reloadHistory()
   }, [inbox, visible, reloadHistory])
+  const searchable = messengers.filter(
+    (site) =>
+      state?.sources[site]?.status === 'ready' &&
+      (state.build === '0.6.0' || (site === 'whatsapp' && state.build === '0.5.0')),
+  )
   async function moreChats() {
-    const tab = state?.sources.whatsapp?.tab
-    if (!inbox || tab == null || scanning || snapshot) return
+    if (!inbox || scanInProgress.current || snapshot || document.hidden) return
+    scanInProgress.current = true
     scanningNow(true)
     try {
-      const rows = await indexWhatsApp(tab)
-      if (!rows?.length) throw Error()
-      setScanned({ tab, rows })
-      refresh()
-      return rows.length
+      const scans = await Promise.all(
+        searchable.map(async (site): Promise<Scan | undefined> => {
+          const tab = state?.sources[site]?.tab
+          if (tab == null) return
+          const rows = await indexChats(site, tab).catch(() => null)
+          if (!rows?.length) return
+          return { site, tab, rows }
+        }),
+      )
+      const good = scans.filter((s): s is Scan => !!s)
+      if (!good.length) throw Error()
+      setScanned((old) => [...old.filter((s) => !good.some((g) => g.site === s.site)), ...good])
+      return searchable.map((site, i) => ({ site, count: scans[i]?.rows.length }))
     } finally {
+      scanInProgress.current = false
       scanningNow(false)
+      refresh()
     }
   }
   const reopen = useEffectEvent(() => {
@@ -61,6 +79,9 @@ export function useLive(inbox: boolean, chatId = '') {
         if (inbox) setState(undefined)
         return
       }
+      // A regular read mid-scan sees a temporary slice of the source sidebar.
+      // The explicit scan schedules a fresh read after restoring the list.
+      if (inbox && scanInProgress.current) return
       let next: LiveState | undefined
       let problem: Error | undefined
       try {
@@ -68,7 +89,8 @@ export function useLive(inbox: boolean, chatId = '') {
       } catch (error) {
         problem = error instanceof Error ? error : Error('Could not check Chrome tabs.')
       }
-      if (!active || ticket !== generation || document.hidden) return
+      if (!active || ticket !== generation || document.hidden || (inbox && scanInProgress.current))
+        return
       if (
         !snapshot &&
         inbox !== loadedInbox &&
@@ -100,7 +122,9 @@ export function useLive(inbox: boolean, chatId = '') {
   const directory = useMemo(() => {
     if (!visible || !inbox) return []
     if (snapshot) return snapshot.inbox.chats
-    const indexed = scanned && scanned.tab === current?.sources.whatsapp?.tab ? scanned.rows : []
+    const indexed = scanned.flatMap(({ site, tab, rows }) =>
+      current?.sources[site]?.tab === tab && current.sources[site]?.status === 'ready' ? rows : [],
+    )
     return inboxDirectory(current?.chats ?? [], indexed, history)
   }, [current, snapshot, history, visible, inbox, scanned])
   const known = useMemo(
@@ -115,6 +139,7 @@ export function useLive(inbox: boolean, chatId = '') {
         feed: inbox ? (feed ?? snapshot?.feed.library) : undefined,
         contacts: known,
         directory,
+        searchable,
         scanning,
         moreChats,
         historyIssue,
@@ -122,7 +147,7 @@ export function useLive(inbox: boolean, chatId = '') {
         historyCount: history.length,
         forgetHistory: () => {
           setHistory([])
-          setScanned(undefined)
+          setScanned([])
         },
         refresh,
         personal,
@@ -133,7 +158,7 @@ export function useLive(inbox: boolean, chatId = '') {
         load: (text: string) => setSnapshot(parseSnapshot(text)),
         clear: () => {
           setHistory([])
-          setScanned(undefined)
+          setScanned([])
           setSnapshot(undefined)
           remember([])
           keep(undefined)

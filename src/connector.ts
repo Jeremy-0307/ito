@@ -4,7 +4,7 @@ import {
   openSource,
   thread,
   olderThread,
-  indexWhatsApp,
+  indexChats,
   prepare,
   type Platform,
 } from './live.ts'
@@ -15,6 +15,8 @@ type Command = {
   site?: unknown
   inbox?: unknown
   before?: unknown
+  loaded?: unknown
+  threadKey?: unknown
   tab?: unknown
   indexed?: unknown
   chat?: { name?: unknown; tab?: unknown; path?: unknown }
@@ -45,12 +47,14 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
   if (request.action === 'prepare' && request.inbox === inbox) return prepare(inbox, tab.windowId)
   if (request.action === 'read' && request.inbox === inbox) return collect(inbox, tab.windowId)
   if (
-    request.action === 'index-whatsapp' &&
+    (request.action === 'index-whatsapp' || request.action === 'index-chats') &&
     inbox &&
     typeof request.tab === 'number' &&
     Number.isInteger(request.tab)
   ) {
-    return indexWhatsApp(request.tab, tab.windowId)
+    const site = request.action === 'index-whatsapp' ? 'whatsapp' : request.site
+    if (site !== 'whatsapp' && site !== 'instagram' && site !== 'x') throw Error('Invalid inbox')
+    return indexChats(site, request.tab, tab.windowId)
   }
 
   if (
@@ -81,14 +85,28 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
       ...(site === 'x' && typeof path === 'string' ? { path } : {}),
     }
     if (request.action === 'older-thread') {
-      const { before } = request
+      const { before, loaded, threadKey } = request
       if (
-        site !== 'whatsapp' ||
         (before !== undefined &&
-          (typeof before !== 'string' || !before.trim() || before.length > 512))
+          (typeof before !== 'string' || !before.trim() || before.length > 512)) ||
+        (loaded !== undefined &&
+          (typeof loaded !== 'number' ||
+            !Number.isInteger(loaded) ||
+            loaded < 0 ||
+            loaded > 2500)) ||
+        (site !== 'whatsapp' &&
+          (typeof threadKey !== 'string' ||
+            threadKey.length > 512 ||
+            (site === 'instagram'
+              ? !/^\/direct\/t\/[\w-]+$/.test(threadKey)
+              : threadKey !== target.path?.replace(/\/$/, ''))))
       )
         throw Error('Invalid history request')
-      return olderThread(target, tab.windowId, before)
+      return olderThread(site, target, tab.windowId, {
+        ...(typeof before === 'string' ? { before } : {}),
+        ...(typeof loaded === 'number' ? { loaded } : {}),
+        ...(site !== 'whatsapp' && typeof threadKey === 'string' ? { threadKey } : {}),
+      })
     }
     if (request.action === 'thread' || request.action === 'refresh-thread')
       return thread(

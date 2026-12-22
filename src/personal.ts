@@ -60,11 +60,26 @@ export const readThread = (site: ChatSite, chat: ChatTarget, select: boolean, in
     ...(indexed ? { indexed } : {}),
   })
 
-export const indexWhatsApp = (tab: number) =>
-  requestConnector<ChatRow[] | null>({ action: 'index-whatsapp', tab })
+export const indexChats = (site: ChatSite, tab: number) =>
+  requestConnector<ChatRow[] | null>(
+    site === 'whatsapp' ? { action: 'index-whatsapp', tab } : { action: 'index-chats', site, tab },
+  )
 
-export const olderThread = (chat: ChatTarget, before?: string) =>
-  requestConnector<Line[] | null>({ action: 'older-thread', site: 'whatsapp', chat, before })
+export const olderThread = (
+  site: ChatSite,
+  chat: ChatTarget,
+  loaded: number,
+  threadKey?: string,
+  before?: string,
+) =>
+  requestConnector<Line[] | null>({
+    action: 'older-thread',
+    site,
+    chat,
+    loaded,
+    ...(threadKey && site !== 'whatsapp' ? { threadKey } : {}),
+    ...(before ? { before } : {}),
+  })
 
 export const prepareLocal = (inbox: boolean) =>
   requestConnector<boolean>({ action: 'prepare', inbox })

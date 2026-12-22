@@ -1,6 +1,6 @@
 import type { Line } from './direct.ts'
 
-// After a reload, the oldest saved ID is often outside WhatsApp's rendered
+// After a reload, the oldest saved ID is often outside the service's rendered
 // window. Walk back through known pages until we reach new text. Stop if the
 // source changes, the user leaves, or the rendered page stops advancing.
 export async function findEarlier(
@@ -12,10 +12,25 @@ export async function findEarlier(
   const deadline = Date.now() + 8000
   let before: string | undefined = previous[0]?.id
   let retried = false
+  let retriedX = false
   for (let n = 0; n < 12 && Date.now() < deadline && active(); n++) {
     let page = await read(before)
     if (!active()) return
-    if (page === null && before && n === 0) {
+    // X can jump to the newest message while its virtual log is loading.
+    // Retry the exact saved ID once. The connector revalidates the path and
+    // label on every attempt and never selects another conversation here.
+    if (
+      page === null &&
+      before &&
+      !retriedX &&
+      previous[0]?.threadKey?.startsWith('/i/chat/') &&
+      Date.now() < deadline
+    ) {
+      retriedX = true
+      page = await read(before)
+      if (!active()) return
+    }
+    if (page === null && before && n === 0 && Date.now() < deadline) {
       // Retry once from the visible window. Match real IDs before accepting it.
       before = undefined
       page = await read()

@@ -1607,3 +1607,23 @@ dialog:has(.post-viewer.youtube) {
 .history-settings small {
   line-height: 1.45;
 }
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted);
+}
+.history-actions .history-source {
+  min-width: 30px;
+  min-height: 30px;
+  justify-content: center;
+  padding: 5px;
+  border-radius: 6px;
+}
+.history-actions .history-source:hover {
+  background: var(--raised);
+  color: var(--accent);
+}
+.history-control small {
+  line-height: 1.4;
+}

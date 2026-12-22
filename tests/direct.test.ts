@@ -309,3 +309,301 @@ test('WhatsApp never joins duplicate text without IDs or sends history to anothe
   assert.equal(await run(selectedThread, 'x', target), null)
   await window.close()
 })
+
+function instagramRow(body: string) {
+  return `<div role="group"><div role="article"><span dir="auto">${body}</span></div></div>`
+}
+
+test('Instagram pages ID-less rendered rows with overlap, without repeating the most recent page', async () => {
+  const { window, run } = fixture(
+    'https://www.instagram.com/direct/t/15/',
+    '<main><h2>Contact</h2>' +
+      Array.from({ length: 200 }, (_, i) => instagramRow('message ' + i)).join('') +
+      '</main>',
+  )
+  const target = { name: 'Contact', threadKey: '/direct/t/15', older: true }
+  const first = run(selectedThread, 'instagram', { name: 'Contact' })
+  assert.equal(first.length, 100)
+  assert.equal(first[0].text, 'message 100')
+  const older = await run(selectedThread, 'instagram', { ...target, loaded: first.length })
+  assert.ok(older.length <= 100)
+  const cut = older.findIndex((m: { text: string }) => m.text === first[0].text)
+  assert.ok(cut > 0)
+  const oldest = await run(selectedThread, 'instagram', { ...target, loaded: first.length + cut })
+  assert.equal(oldest[0].text, 'message 0')
+  assert.equal(oldest[0].threadKey, target.threadKey)
+  assert.ok(oldest.some((line: { text: string }) => line.text === older[0].text))
+  assert.equal((await run(selectedThread, 'instagram', { ...target, loaded: 200 })).length, 0)
+  await window.close()
+})
+
+test('Instagram reads a reversed panel by a unique sequence and stops if a same-name thread changes', async () => {
+  const { window, document, run } = fixture(
+    'https://www.instagram.com/direct/t/15/',
+    '<main><h2>Contact</h2><div id="messages" style="overflow-y:scroll;display:flex;flex-direction:column-reverse">' +
+      ['ok', 'ok', 'end'].map(instagramRow).join('') +
+      '</div></main>',
+  )
+  const panel = document.querySelector('#messages')!
+  let scrolls = 0
+  Object.defineProperties(panel, {
+    clientHeight: { value: 740 },
+    scrollHeight: { value: 3000 },
+    scrollTop: {
+      get: () => 0,
+      set: (value: number) => {
+        assert.ok(value < 0)
+        scrolls++
+        if (scrolls === 1) panel.insertAdjacentHTML('afterbegin', instagramRow('older'))
+        else window.history.replaceState(null, '', '/direct/t/16/')
+      },
+    },
+  })
+  const target = { name: 'Contact', older: true, threadKey: '/direct/t/15' }
+  assert.equal(
+    await run(selectedThread, 'instagram', { ...target, threadKey: '/direct/t/16' }),
+    null,
+  )
+  assert.equal(await run(selectedThread, 'instagram', { ...target, before: 'unknown' }), null)
+  assert.equal(await run(selectedThread, 'instagram', { ...target, name: 'Other' }), null)
+  assert.equal(scrolls, 0)
+  const page = await run(selectedThread, 'instagram', target)
+  assert.equal(scrolls, 1)
+  assert.deepEqual(
+    [...page].map((m) => m.text),
+    ['older', 'ok', 'ok', 'end'],
+  )
+  assert.equal(await run(selectedThread, 'instagram', target), null)
+  assert.equal(scrolls, 2)
+  await window.close()
+})
+
+test('X loads older history only inside the verified open shadow log and checks the label again', async () => {
+  const { window, document, run } = fixture(
+    'https://x.com/i/chat/10-20',
+    '<main><div></div></main>',
+  )
+  const root = document.querySelector('main div')!.attachShadow({ mode: 'open' })
+  const message = (id: number) =>
+    `<div data-testid="message-${id}"><span>Contact</span><span>11:00</span><div data-testid="message-text-${id}">Reply</div></div>`
+  root.innerHTML =
+    '<div role="listbox"><div><a href="/i/chat/10-20" role="option"></a><div id="title">Contact</div></div></div><div role="log" style="overflow-y:auto">' +
+    message(1) +
+    message(2) +
+    '</div>'
+  const log = root.querySelector('[role=log]')!
+  let scrolls = 0
+  Object.defineProperties(log, {
+    clientHeight: { value: 800 },
+    scrollHeight: { value: 13000 },
+    scrollTop: {
+      get: () => 12200,
+      set: (value: number) => {
+        assert.ok(value < 12200)
+        scrolls++
+        if (scrolls === 1) log.insertAdjacentHTML('afterbegin', message(0))
+        else root.querySelector('#title')!.textContent = 'Other'
+      },
+    },
+  })
+  const target = {
+    name: 'Contact',
+    path: '/i/chat/10-20',
+    threadKey: '/i/chat/10-20',
+    older: true,
+    before: 'message-1',
+  }
+  assert.equal(await run(selectedThread, 'x', { ...target, path: '/i/chat/other' }), null)
+  assert.equal(await run(selectedThread, 'x', { ...target, threadKey: '/i/chat/other' }), null)
+  assert.equal(scrolls, 0)
+  const page = await run(selectedThread, 'x', target)
+  assert.deepEqual(
+    [...page].map((m) => m.id),
+    ['message-0', 'message-1', 'message-2'],
+  )
+  assert.equal(page[0].threadKey, target.path)
+  assert.equal(scrolls, 1)
+  assert.equal(await run(selectedThread, 'x', { ...target, before: 'message-0' }), null)
+  assert.equal(scrolls, 2)
+  await window.close()
+})
+
+test('an attachment-only Instagram page scrolls just the reversed conversation, never its inbox', async () => {
+  const { window, document, run } = fixture(
+    'https://www.instagram.com/direct/t/thread/',
+    '<main><h2>Contact</h2><div role="navigation"><div id="inbox" style="overflow-y:scroll;flex-direction:column-reverse"></div></div><div id="panel" style="overflow-y:scroll;flex-direction:column-reverse"></div></main>',
+  )
+  const target = { name: 'Contact', threadKey: '/direct/t/thread', older: true }
+  const panel = document.querySelector('#panel')!
+  const inbox = document.querySelector('#inbox')!
+  for (const el of [panel, inbox]) {
+    Object.defineProperties(el, {
+      clientHeight: { value: 640 },
+      scrollHeight: { value: 2360 },
+      scrollTop: {
+        get: () => 0,
+        set: (value: number) => {
+          assert.ok(value < 0)
+          assert.equal(el, panel)
+          panel.insertAdjacentHTML('afterbegin', instagramRow('Earlier'))
+        },
+      },
+    })
+  }
+  assert.equal(run(selectedThread, 'instagram', { name: 'Contact' }).length, 0)
+  assert.equal((await run(selectedThread, 'instagram', target))[0].text, 'Earlier')
+  await window.close()
+})
+
+test('Instagram distinguishes same-author cards and accepts recycled image signatures only on a matching path', async () => {
+  const card = (id: string, token: string) =>
+    `<div role="group"><div role="article"><a href="/author/"><span dir="auto">Author</span></a><img src="https://images.cdninstagram.com/${id}?key=${token}"></div></div>`
+  const { window, document, run } = fixture(
+    'https://www.instagram.com/direct/t/thread/',
+    '<main><h2>Contact</h2><div id="panel" style="overflow-y:scroll;flex-direction:column-reverse">' +
+      card('one', 'a') +
+      card('two', 'b') +
+      '</div></main>',
+  )
+  const panel = document.querySelector('#panel')!
+  Object.defineProperties(panel, {
+    clientHeight: { value: 640 },
+    scrollHeight: { value: 2360 },
+    scrollTop: {
+      get: () => 0,
+      set: () => {
+        panel.innerHTML = card('older', 'a') + card('one', 'c')
+      },
+    },
+  })
+  const page = await run(selectedThread, 'instagram', {
+    name: 'Contact',
+    threadKey: '/direct/t/thread',
+    older: true,
+  })
+  assert.deepEqual(
+    [...page].map((m) => new URL(m.image).pathname),
+    ['/older', '/one'],
+  )
+  await window.close()
+})
+
+test('X captures a verified previous page even when its virtual log snaps back before a timer tick', async () => {
+  const message = (id: string) =>
+    `<div data-testid="message-${id}"><div data-testid="message-text-${id}">${id}</div></div>`
+  const { window, document, run } = fixture(
+    'https://x.com/i/chat/1-2',
+    '<main><div role="listbox"><div><a href="/i/chat/1-2" role="option"></a><div>Name</div></div></div><div role="log" style="overflow-y:auto">' +
+      message('now') +
+      '</div></main>',
+  )
+  const log = document.querySelector('[role=log]')!
+  Object.defineProperties(log, {
+    clientHeight: { value: 800 },
+    scrollHeight: { value: 6000 },
+    scrollTop: {
+      get: () => 5200,
+      set: () => {
+        window.setTimeout(() => log.insertAdjacentHTML('afterbegin', message('older')), 10)
+        window.setTimeout(() => log.firstElementChild?.remove(), 100)
+      },
+    },
+  })
+  const page = await run(selectedThread, 'x', {
+    name: 'Name',
+    path: '/i/chat/1-2',
+    older: true,
+    before: 'message-now',
+  })
+  assert.deepEqual(
+    [...page].map((m) => m.text),
+    ['older', 'now'],
+  )
+  await window.close()
+})
+
+test('a second X request can find the saved oldest ID beyond a recycled window', async () => {
+  const message = (id: number) =>
+    `<div data-testid="message-${id}"><div data-testid="message-text-${id}">${id}</div></div>`
+  const { window, document, run } = fixture(
+    'https://x.com/i/chat/1-2',
+    '<main><div role="listbox"><div><a href="/i/chat/1-2" role="option"></a><div>Name</div></div></div><div role="log" style="overflow-y:auto">' +
+      message(4) +
+      message(5) +
+      '</div></main>',
+  )
+  const log = document.querySelector('[role=log]')!
+  let top = 5000
+  let first = 4
+  Object.defineProperties(log, {
+    clientHeight: { value: 800 },
+    scrollHeight: { value: 6000 },
+    scrollTop: {
+      get: () => top,
+      set: (value) => {
+        assert.ok(value < top)
+        top = value
+        first--
+        window.setTimeout(() => {
+          log.innerHTML = message(first) + message(first + 1) + message(first + 2)
+        }, 5)
+      },
+    },
+  })
+  const page = await run(selectedThread, 'x', {
+    name: 'Name',
+    path: '/i/chat/1-2',
+    threadKey: '/i/chat/1-2',
+    older: true,
+    before: 'message-2',
+    loaded: 4,
+  })
+  assert.deepEqual(
+    [...page].map((m) => m.text),
+    ['1', '2', '3'],
+  )
+  await window.close()
+})
+
+test('X retries an interrupted position when the provider snaps to the bottom during a page change', async () => {
+  const message = (id: number) =>
+    `<div data-testid="message-${id}"><div data-testid="message-text-${id}">${id}</div></div>`
+  const { window, document, run } = fixture(
+    'https://x.com/i/chat/1-2',
+    '<main><div role="listbox"><div><a href="/i/chat/1-2" role="option"></a><div>Name</div></div></div><div role="log" style="overflow-y:auto">' +
+      message(4) +
+      message(5) +
+      '</div></main>',
+  )
+  const log = document.querySelector('[role=log]')!
+  let moves = 0,
+    top = 5000
+  Object.defineProperties(log, {
+    clientHeight: { value: 800 },
+    scrollHeight: { value: 5800 },
+    scrollTop: {
+      get: () => top,
+      set: (value) => {
+        top = value
+        moves++
+        if (moves === 1) log.innerHTML = message(3) + message(4)
+        else if (moves === 2) top = 5000
+        else log.innerHTML = message(1) + message(2) + message(3)
+      },
+    },
+  })
+  const page = await run(selectedThread, 'x', {
+    name: 'Name',
+    path: '/i/chat/1-2',
+    threadKey: '/i/chat/1-2',
+    older: true,
+    before: 'message-2',
+    loaded: 4,
+  })
+  assert.deepEqual(
+    [...page].map((m) => m.text),
+    ['1', '2', '3'],
+  )
+  assert.equal(moves, 3)
+  await window.close()
+})

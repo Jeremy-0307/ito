@@ -143,3 +143,131 @@ test('opaque WhatsApp IDs keep earlier pages when the rendered window shrinks', 
   assert.notEqual(reset[0].threadKey, middle[0].threadKey)
   assert.equal(reset.length, 1)
 })
+
+const direct: ChatRow = { ...row, site: 'instagram' }
+const threadKey = '/direct/t/example'
+const ig = (text: string): Line => ({ ...raw(text), threadKey })
+
+test('Instagram older windows prefer the leading overlap when both edges repeat', async () => {
+  await clearHistory()
+  const old = ['ok', 'latest', 'ok'].map(ig)
+  const page = ['ok', 'earlier', 'ok'].map(ig)
+  const all = ['ok', 'earlier', 'ok', 'latest', 'ok'].map(ig)
+  await saveHistory(direct, old)
+  assert.deepEqual(await saveHistory(direct, page, 'earlier'), all)
+  assert.deepEqual(await saveHistory(direct, old), all)
+  assert.deepEqual(await saveHistory(direct, page, 'earlier'), all)
+  assert.deepEqual(await loadHistory(direct, threadKey), all)
+})
+
+test('a repeated reply at the newest edge cannot move an older Instagram page to the end', () => {
+  const old = ['recent', 'ok'].map(ig)
+  const page = ['ok', 'earlier'].map(ig)
+  assert.deepEqual(mergeHistory(old, page, 'earlier'), [...page, ...old])
+  assert.deepEqual(mergeHistory(old, page), [...old, page[1]])
+})
+
+test('Instagram retains distinct cards only while the verified conversation stays open', async () => {
+  await clearHistory()
+  const photo = (n: number, token: string): Line => ({
+    ...ig(''),
+    image: 'https://images.cdninstagram.com/picture' + n + '.jpg?token=' + token,
+  })
+  const visible = await saveHistory(direct, [photo(2, 'old'), photo(3, 'old')])
+  const page = [photo(1, 'new'), photo(2, 'new')]
+  const all = await saveHistory(direct, page, 'earlier', visible)
+  assert.deepEqual(all, [...page, photo(3, 'old')])
+  assert.deepEqual(await saveHistory(direct, [photo(3, 'new')], 'refresh', all), [
+    ...page,
+    photo(3, 'new'),
+  ])
+  assert.deepEqual(await loadHistory(direct, threadKey), [])
+  const other = { ...photo(4, 'new'), threadKey: '/direct/t/other' }
+  assert.deepEqual(await saveHistory(direct, [other], 'refresh', all), [other])
+})
+
+test('an Instagram card arriving between already known texts does not duplicate a page', async () => {
+  await clearHistory()
+  const prior = ['anchor one', 'ok', 'ok', 'anchor two', 'latest'].map(ig)
+  const post = {
+    ...ig(''),
+    links: ['https://www.instagram.com/reel/example/'],
+    image: 'https://images.cdninstagram.com/post.jpg?private',
+  }
+  const page = [ig('earlier'), ...prior.slice(0, 3), post, prior[3]]
+  await saveHistory(direct, prior)
+  const loaded = await saveHistory(direct, page, 'earlier')
+  assert.deepEqual(loaded, [...page, prior[4]])
+  assert.deepEqual(await saveHistory(direct, prior, 'refresh', loaded), loaded)
+  const stored = await loadHistory(direct, threadKey)
+  assert.equal(stored.length, loaded.length)
+  assert.doesNotMatch(JSON.stringify(stored), /private|cdninstagram/)
+  assert.deepEqual(stored[4].links, post.links)
+})
+
+test('X backfill and refresh use IDs, preserve identical messages and reject a changed route', async () => {
+  await clearHistory()
+  const path = '/i/chat/11-22'
+  const x: ChatRow = { ...row, site: 'x', path }
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => ({ ...msg(id, path), text: 'ok' }))
+  await saveHistory(x, [b, c])
+  const edit = { ...c, text: 'edited' }
+  await Promise.all([saveHistory(x, [a, b], 'earlier'), saveHistory(x, [edit, d])])
+  assert.deepEqual(await loadHistory(x), [a, b, edit, d])
+  await assert.rejects(saveHistory(x, [msg('a', '/i/chat/11-33')], 'earlier'))
+  assert.deepEqual(await loadHistory(x), [a, b, edit, d])
+})
+
+const card = (image: string, text = image): Line => ({
+  ...ig(text),
+  time: '', // Instagram renders an empty timestamp when no <time> is present.
+  image: 'https://images.cdninstagram.com/' + image + '.jpg?token=temporary',
+})
+
+test('older Instagram pages restore cached card images without duplicating the original rows', async () => {
+  for (const repeated of [false, true]) {
+    await clearHistory()
+    const [z, a, b, c] = ['z', 'a', 'b', 'c'].map((name) => card(name, repeated ? 'author' : name))
+    await saveHistory(direct, [a, b, c])
+    const previous = await saveHistory(direct, [b, c])
+    assert.deepEqual(previous, [ig(a.text), b, c])
+    const earlier = await saveHistory(direct, [z, a, b], 'earlier', previous)
+    assert.deepEqual(earlier, [z, a, b, c])
+    const refresh = await saveHistory(direct, [z, a, b], 'refresh', earlier)
+    assert.deepEqual(refresh, earlier)
+    assert.deepEqual(
+      await loadHistory(direct, threadKey),
+      [z, a, b, c].map((m) => ig(m.text)),
+    )
+  }
+})
+
+test('a verified Instagram run with repeated authors merges once before thumbnail removal', async () => {
+  await clearHistory()
+  const [z, a, b, c, d] = [
+    card('z'),
+    card('a', 'author'),
+    card('b'),
+    card('c', 'author'),
+    card('d'),
+  ]
+  const prior = await saveHistory(direct, [a, b, c])
+  const result = await saveHistory(direct, [z, a, d, b], 'earlier', prior)
+  assert.deepEqual(result, [z, a, d, b, c])
+  assert.deepEqual(
+    await loadHistory(direct, threadKey),
+    [z, a, d, b, c].map((m) => ig(m.text)),
+  )
+})
+
+test('a concurrent Instagram history update survives merging a stale in-memory page', async () => {
+  await clearHistory()
+  const [z, a, b, c, d] = ['z', 'a', 'b', 'c', 'd'].map((key) => card(key))
+  const prior = await saveHistory(direct, [a, b, c])
+  await saveHistory(direct, [c, d], 'refresh', prior)
+  await saveHistory(direct, [z, a, b], 'earlier', prior)
+  assert.deepEqual(
+    await loadHistory(direct, threadKey),
+    [z, a, b, c, d].map((m) => ig(m.text)),
+  )
+})

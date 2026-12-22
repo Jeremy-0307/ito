@@ -33,14 +33,14 @@ The connector finds items in your signed-in tabs. Embeds cannot discover your pe
 
 Open [the inbox](http://127.0.0.1:4197/#messages) with the source tabs in the same Chrome window. Selecting a live conversation can mark all its linked chats read. Ito checks the active chat in each service and saves verified text locally as you read. A chat marked Saved opens a local copy when the live row is unavailable.
 
-With Ito Connector 0.5.0, use these controls for WhatsApp Web.
+Ito Connector 0.6.0 supports these controls for WhatsApp Web, Instagram Direct and X Chat.
 
-- If a chat is missing, select the sliders beside search, then Find more chats. Ito scrolls through up to 400 chat titles and previews without opening conversations. Search again after the scan. Repeat the scan after reloading Ito.
-- For older text, scroll to the top of the conversation in Ito and select Earlier messages. This can move the conversation in WhatsApp Web. Repeat while more text is available.
+- If a chat is missing, select the sliders beside search, then Find more chats. Ito scrolls through up to 400 titles and previews per connected inbox without opening conversations. Search again after the scan. Repeat the scan after reloading Ito.
+- At the top of a timeline, select Earlier messages to load an older page from each available chat. In a merged conversation, select a service icon next to that button to load only that source. This moves the conversation in the corresponding source tab.
 
-Each live read returns up to 100 messages per service. Ito can keep more across reads, but gaps are possible. Instagram and X depend on the messages their tabs have loaded. Voice notes stay in the original service. The [connector guide](docs/tab-reader.md) covers matching, scrolling and storage limits.
+Each live read returns up to 100 messages per service. Ito can keep more across reads, but gaps are possible. Keep the source tabs open. Each service controls how far back its web interface can load. Voice notes stay in the original service. The [connector guide](docs/tab-reader.md) covers matching, scrolling and storage limits.
 
-Open the info button in a chat or Edit linked accounts on a profile. Choose Add account to add one service, or the pencil beside a link to replace just that account. Use the exact WhatsApp or Instagram chat title for messages. Choose X chats from the visible inbox. Instagram and X usernames or profile URLs link posts. The unlink button separates a single account. Edit profile changes the local display name and default reply service without renaming any source chat.
+Open the info button in a chat or Edit linked accounts on a profile. Choose Add account to add one service, or the pencil beside a link to replace just that account. Use the exact WhatsApp or Instagram chat title for messages. Choose X chats from the inbox or scan results. Instagram and X usernames or profile URLs link posts. The unlink button separates a single account. Edit profile changes the local display name and default reply service without renaming any source chat.
 
 A linked person appears once in the inbox, with one timeline across their available chats. The latest source appears in the inbox. Inside a conversation, a small source icon and timestamp mark each change of service or time gap. Ito uses available local timestamps and preserves the order of each service when times are missing.
 

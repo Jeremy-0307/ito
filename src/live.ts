@@ -1,3 +1,4 @@
+import { scanDirectList } from './directIndex.ts'
 import { readLivePosts } from './livePosts.ts'
 import { readLiveChats, showChat, scanChatList } from './liveChats.ts'
 import {
@@ -27,6 +28,7 @@ export type { ChatRow }
 type LivePost = ReturnType<typeof readLivePosts>[number]
 export type SourceState = {
   tab?: number
+  activePath?: string
   status: 'closed' | 'unavailable' | 'empty' | 'ready'
   count: number
 }
@@ -125,6 +127,26 @@ export async function indexWhatsApp(tab: number, windowId: number, name?: string
   return reply?.result?.map((row) => ({ ...row, site: 'whatsapp' as const })) ?? null
 }
 
+export async function indexChats(
+  site: ChatSite,
+  tab: number,
+  windowId: number,
+  wanted?: ChatTarget,
+) {
+  if (site === 'whatsapp') return indexWhatsApp(tab, windowId, wanted?.name)
+  const target = { tab, name: wanted?.name ?? '' }
+  if (!(await checkedTab(site, target, windowId))) return null
+  const [reply] = await chrome.scripting.executeScript({
+    target: { tabId: tab },
+    func: scanDirectList,
+    args: wanted
+      ? [site, { name: wanted.name, ...(wanted.path ? { path: wanted.path } : {}) }]
+      : [site],
+  })
+  if (!(await checkedTab(site, target, windowId))) return null
+  return reply?.result?.map((row) => ({ ...row, site })) ?? null
+}
+
 export async function thread(
   site: ChatSite,
   chat: ChatTarget,
@@ -133,9 +155,13 @@ export async function thread(
   indexed = false,
 ) {
   if (!(await checkedTab(site, chat, windowId))) return null
-  if (indexed && select && site === 'whatsapp') {
-    const found = await indexWhatsApp(chat.tab, windowId, chat.name)
-    if (found?.filter((row) => row.name === chat.name).length !== 1) return null
+  if (indexed && select) {
+    const found = await indexChats(site, chat.tab, windowId, chat)
+    if (
+      found?.filter((row) => row.name === chat.name && (site !== 'x' || row.path === chat.path))
+        .length !== 1
+    )
+      return null
   }
   if (select && !(await selectChat(site, chat))) return null
   // Rendering or navigating a DM can take more than one browser frame.
@@ -151,14 +177,26 @@ export async function thread(
   }
   return null
 }
-export async function olderThread(chat: ChatTarget, windowId: number, before?: string) {
-  if (!(await checkedTab('whatsapp', chat, windowId))) return null
+export async function olderThread(
+  site: ChatSite,
+  chat: ChatTarget,
+  windowId: number,
+  page: {
+    before?: string
+    threadKey?: string
+    loaded?: number
+  },
+) {
+  if (!(await checkedTab(site, chat, windowId))) return null
   const [reply] = await chrome.scripting.executeScript({
     target: { tabId: chat.tab },
     func: selectedThread,
-    args: ['whatsapp', { name: chat.name, older: true, ...(before ? { before } : {}) }],
+    args: [
+      site,
+      { name: chat.name, ...(chat.path ? { path: chat.path } : {}), older: true, ...page },
+    ],
   })
-  if (!(await checkedTab('whatsapp', chat, windowId))) return null
+  if (!(await checkedTab(site, chat, windowId))) return null
   return reply?.result ?? null
 }
 
@@ -229,6 +267,12 @@ async function scan(site: Platform, inbox: boolean, windowId?: number) {
           args: [site],
         })
         chats = (reply?.result?.rows ?? []).map((row) => ({ ...row, site }))
+        const path = new URL(tab.url!).pathname.replace(/\/$/, '')
+        if (
+          (site === 'instagram' && /^\/direct\/t\/[\w-]+$/.test(path)) ||
+          (site === 'x' && /^\/i\/chat\/[\w:-]+$/.test(path))
+        )
+          source.activePath = path
       } else {
         const [reply] = await chrome.scripting.executeScript({ target, func: readLivePosts })
         posts = (reply?.result ?? []).filter((p) => p.source === site)
@@ -246,7 +290,7 @@ export async function collect(inbox: boolean, windowId?: number): Promise<LiveSt
   const rows = await Promise.all(sites.map((s) => scan(s, inbox, windowId)))
   return {
     version: 4,
-    build: '0.5.0',
+    build: '0.6.0',
     checked: Date.now(),
     library: toLibrary(rows.flatMap((r) => r.posts)),
     chats: rows.flatMap((r) => r.chats),
