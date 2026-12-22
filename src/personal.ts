@@ -1,4 +1,4 @@
-import type { ChatSite, ChatTarget, Line } from './direct'
+import type { ChatSite, ChatTarget, ChatRow, Line } from './direct'
 import { connectorId } from './connectorId'
 import type { LiveState, Platform } from './live'
 
@@ -18,12 +18,10 @@ function requestConnector<T>(request: object): Promise<T> {
           'This page has no Chrome messaging access. Enable Ito Connector in this profile, then reload Ito.',
         ),
       )
+    const indexing = 'indexed' in request && request.indexed
     const timeout = window.setTimeout(
-      () =>
-        reject(
-          Error('Ito Connector did not respond within eight seconds. Retry with Ito in front.'),
-        ),
-      8000,
+      () => reject(Error('Ito Connector took too long. Retry with Ito in front.')),
+      indexing ? 14000 : 8000,
     )
     chrome.runtime.sendMessage(connectorId, request, (reply) => {
       window.clearTimeout(timeout)
@@ -54,8 +52,19 @@ export const scanLocal = (inbox: boolean) => requestConnector<LiveState>({ actio
 export const openLocal = (site: Platform, chat?: ChatTarget) =>
   requestConnector<boolean>({ action: 'open', site, chat })
 
-export const readThread = (site: ChatSite, chat: ChatTarget, select: boolean) =>
-  requestConnector<Line[] | null>({ action: select ? 'thread' : 'refresh-thread', site, chat })
+export const readThread = (site: ChatSite, chat: ChatTarget, select: boolean, indexed = false) =>
+  requestConnector<Line[] | null>({
+    action: select ? 'thread' : 'refresh-thread',
+    site,
+    chat,
+    ...(indexed ? { indexed } : {}),
+  })
+
+export const indexWhatsApp = (tab: number) =>
+  requestConnector<ChatRow[] | null>({ action: 'index-whatsapp', tab })
+
+export const olderThread = (chat: ChatTarget, before?: string) =>
+  requestConnector<Line[] | null>({ action: 'older-thread', site: 'whatsapp', chat, before })
 
 export const prepareLocal = (inbox: boolean) =>
   requestConnector<boolean>({ action: 'prepare', inbox })

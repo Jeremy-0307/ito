@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
+import { clearHistory } from './localHistory'
 import { addresses, inboxes, messengers, timelines, type Platform } from './live'
 import { openLocal, prepareLocal } from './personal'
 import { useApp } from './state'
@@ -15,6 +17,81 @@ const errors = {
   closed: 'Open tab',
   empty: 'Check tab',
   unavailable: 'Check access',
+}
+
+export function MoreChats() {
+  const { live, notify } = useApp()
+  if (!live?.inbox || live.snapshot || live.state?.sources.whatsapp?.status !== 'ready') return null
+  if (live.state.build !== '0.5.0') return null
+  return (
+    <button
+      className="quiet more-chats"
+      disabled={live.scanning}
+      onClick={async () => {
+        try {
+          const count = await live.moreChats()
+          if (count) notify(count + ' WhatsApp chats available')
+        } catch {
+          notify('Could not read the WhatsApp list. Check that WhatsApp Web is open.')
+        }
+      }}
+    >
+      <Brand source="whatsapp" />
+      {live.scanning ? 'Reading chats…' : 'Find more chats'}
+    </button>
+  )
+}
+
+export function LocalHistorySettings() {
+  const { live, selectChat, notify } = useApp()
+  const [confirm, ask] = useState(false)
+  if (!live?.personal) return null
+  return (
+    <section className="history-settings">
+      <div className="row">
+        <span className="name grow">Local history</span>
+        {live.inbox && <small>{live.historyCount} saved</small>}
+      </div>
+      <small>
+        Ito saves text from the chats you open in this browser. Clearing saved text keeps your
+        account links, imports and original messages.
+      </small>
+      {live.historyIssue && <small role="alert">This browser couldn’t read saved history.</small>}
+      <div className="row">
+        {confirm ? (
+          <>
+            <button className="quiet" onClick={() => ask(false)}>
+              Cancel
+            </button>
+            <button
+              className="danger"
+              onClick={async () => {
+                selectChat('')
+                try {
+                  await clearHistory()
+                  live.forgetHistory()
+                  ask(false)
+                  notify('Saved chat history cleared')
+                } catch {
+                  notify('Could not clear saved history')
+                }
+              }}
+            >
+              Clear saved history
+            </button>
+          </>
+        ) : (
+          <>
+            <MoreChats />
+            <span className="grow" />
+            <button className="quiet" onClick={() => ask(true)}>
+              Clear history…
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  )
 }
 
 export function Shortcuts() {
@@ -47,7 +124,7 @@ export function LiveSources({ inbox = false, settings = false }) {
   const connected = !live.offline && !!updated && !live.snapshot
   const outdated = connected && live.state?.version !== 4
   async function select(site: Platform) {
-    if (!connected || outdated) {
+    if (!connected || outdated || !live?.state?.sources[site]) {
       window.open(
         inbox && site !== 'youtube' ? inboxes[site] : addresses[site],
         '_blank',

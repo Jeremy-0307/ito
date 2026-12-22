@@ -1579,3 +1579,31 @@ dialog:has(.post-viewer.youtube) {
     padding: 8px 0;
   }
 }
+
+.conversation {
+  overflow-anchor: none;
+}
+.history-control,
+.history-settings {
+  display: grid;
+  gap: 8px;
+}
+.history-control {
+  justify-items: center;
+  margin: 2px auto 14px;
+  text-align: center;
+}
+.history-control .brand,
+.more-chats .brand {
+  font-size: 13px;
+}
+.live-inbox aside > .more-chats {
+  margin: 10px auto;
+}
+.history-settings {
+  border-block: 1px solid var(--rule);
+  padding: 14px 0;
+}
+.history-settings small {
+  line-height: 1.45;
+}

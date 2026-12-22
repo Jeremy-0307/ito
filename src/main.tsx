@@ -23,10 +23,23 @@ const pages = [
 const prefsKey = 'ito.prefs.v1'
 function getPrefs(): Preferences {
   try {
-    return {
+    const stored: Preferences = {
       ...initial,
       ...JSON.parse(localStorage.getItem(prefsKey) || '{}'),
     }
+    // Retain the user's original links without carrying over provider metadata
+    // from a previous inbox integration.
+    stored.groups = stored.groups.map((g) =>
+      g.map(({ id, site, name, dm, alias, replyVia }) => ({
+        id,
+        site,
+        name,
+        dm,
+        alias,
+        replyVia,
+      })),
+    )
+    return stored
   } catch {
     return initial
   }

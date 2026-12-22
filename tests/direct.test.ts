@@ -39,12 +39,14 @@ test('Instagram separates the list from the selected thread and refuses ambiguou
     'https://www.instagram.com/direct/t/15/',
     '<main>' +
       row +
-      '<h2>Contact</h2><div role="group"><div role="article"><div role="presentation"><span dir="auto" data-right>Sent</span></div></div></div></main>',
+      '<h2>Contact</h2><div role="group"><div role="article" data-message-id="ig-1"><div role="presentation"><span dir="auto" data-right>Sent</span></div></div></div></main>',
   )
   assert.equal(run(directList, 'instagram').rows[0].preview, 'Hello')
   assert.equal(run(selectedThread, 'instagram', { name: 'Other' }), null)
   const thread = run(selectedThread, 'instagram', { name: 'Contact' })
   assert.equal(thread[0].text, 'Sent')
+  assert.equal(thread[0].threadKey, '/direct/t/15')
+  assert.equal(thread[0].id, 'ig-1')
   assert.equal(thread[0].outgoing, true)
   document.querySelector('main')!.insertAdjacentHTML('beforeend', row)
   assert.equal(run(directList, 'instagram', { name: 'Contact' }).opened, false)
@@ -66,6 +68,8 @@ test('X Chat matches the active path and the label inside its open shadow root',
   const line = run(selectedThread, 'x', row)[0]
   assert.equal(line.time, '10:12')
   assert.equal(line.text, 'Received')
+  assert.equal(line.threadKey, '/i/chat/100-20')
+  assert.equal(line.id, 'message-1')
   assert.equal(line.outgoing, false)
   await window.close()
 })
@@ -219,5 +223,89 @@ test('a short reply inside an outgoing wide quote inherits the full bubble align
   assert.equal(lines.length, 1)
   assert.equal(lines[0].text, 'OK')
   assert.equal(lines[0].outgoing, true)
+  await window.close()
+})
+
+function waMessage(id: number, peer = 'fixture') {
+  return `<div role="row" data-id="false_${peer}@test_${id}">
+    <div data-pre-plain-text="[10:00] Contact: ">
+      <span class="selectable-text">Repeated text</span>
+    </div>
+  </div>`
+}
+
+function waHistory(count: number) {
+  return fixture(
+    'https://web.whatsapp.com/',
+    `<div id="main">
+      <header><span title="Contact">Contact</span></header>
+      <div data-testid="conversation-panel-messages" style="overflow-y:auto">
+        ${Array.from({ length: count }, (_, i) => waMessage(i + 1)).join('')}
+      </div>
+    </div>`,
+  )
+}
+
+test('WhatsApp pages rendered messages before a stable ID, with overlap and no guessed joins', async () => {
+  const { window, document, run } = waHistory(107)
+  const read = (before?: string) =>
+    run(selectedThread, 'whatsapp', { name: 'Contact', older: true, before })
+  const current = run(selectedThread, 'whatsapp', { name: 'Contact' })
+  assert.equal(current.length, 100)
+  assert.equal(current[0].id, 'false_fixture@test_8')
+  assert.equal(current[0].threadKey, 'whatsapp/fixture@test')
+  const older = await read(current[0].id)
+  assert.equal(older.length, 10)
+  assert.equal(older[0].id, 'false_fixture@test_1')
+  assert.equal(older[7].id, current[0].id)
+  assert.equal((await read(older[0].id)).length, 0)
+  assert.equal(await read('unknown'), null)
+  const panel = document.querySelector('[data-testid=conversation-panel-messages]')!
+  panel.insertAdjacentHTML('afterbegin', waMessage(1))
+  assert.equal(await read(older[0].id), null)
+  panel.insertAdjacentHTML('afterbegin', waMessage(1, 'other'))
+  assert.equal(await read(current[0].id), null)
+  await window.close()
+})
+
+test('only explicit paging scrolls the WhatsApp message pane and rechecks the title', async () => {
+  const { window, document, run } = waHistory(2)
+  const panel = document.querySelector('[data-testid=conversation-panel-messages]')!
+  let scrolls = 0
+  Object.defineProperties(panel, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 600 },
+    scrollTop: {
+      get: () => 400,
+      set: (value: number) => {
+        assert.ok(value < 400)
+        scrolls++
+        if (scrolls === 1) panel.insertAdjacentHTML('afterbegin', waMessage(0))
+        else document.querySelector('header span')!.textContent = 'Someone else'
+      },
+    },
+  })
+  const current = run(selectedThread, 'whatsapp', { name: 'Contact' })
+  const read = (name: string, before: string) =>
+    run(selectedThread, 'whatsapp', { name, before, older: true })
+  assert.equal(await read('Other', current[0].id), null)
+  assert.equal(await read('Contact', 'stale'), null)
+  assert.equal(scrolls, 0)
+  const older = await read('Contact', current[0].id)
+  assert.equal(scrolls, 1)
+  assert.equal(older[0].id, 'false_fixture@test_0')
+  assert.equal(older[1].id, current[0].id)
+  assert.equal(await read('Contact', older[0].id), null)
+  assert.equal(scrolls, 2)
+  await window.close()
+})
+
+test('WhatsApp never joins duplicate text without IDs or sends history to another service', async () => {
+  const { window, document, run } = waHistory(2)
+  for (const item of document.querySelectorAll('[data-id]')) item.removeAttribute('data-id')
+  const target = { name: 'Contact', older: true }
+  assert.equal(await run(selectedThread, 'whatsapp', target), null)
+  assert.equal(await run(selectedThread, 'instagram', target), null)
+  assert.equal(await run(selectedThread, 'x', target), null)
   await window.close()
 })

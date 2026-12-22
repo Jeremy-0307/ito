@@ -1,4 +1,12 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -12,9 +20,11 @@ import {
 import { useApp } from './state'
 import { Action, Avatar, Brand, Find } from './ui'
 import { normalized } from './data'
-import { readThread, openLocal } from './personal'
+import { readThread, openLocal, olderThread } from './personal'
+import { loadHistory, saveHistory, mergeHistory } from './localHistory'
 import { identity } from './people'
-import { ConnectionStatus, LiveSources, labels } from './LivePanel'
+import { findEarlier } from './earlier'
+import { ConnectionStatus, LiveSources, MoreChats, labels } from './LivePanel'
 import { LinkAccounts } from './LinkAccounts'
 import { MessageText } from './PostViewer'
 import { postFromUrl } from './embeds'
@@ -38,28 +48,66 @@ function Reader({
   attempted: Set<string>
   retry: number
   row: ChatRow
-  tab: number
+  tab?: number
   report: (id: string, result: Result) => void
 }) {
   const { site = 'whatsapp', name, path } = row
   const id = identity(row).id
+  const { live, notify } = useApp()
+  const refreshDirectory = live?.reloadHistory
+  const save = useEffectEvent(async (lines: Line[]) => {
+    try {
+      return await saveHistory(row, lines)
+    } catch {
+      notify('Could not save this window. Showing the current messages only.')
+      return lines
+    }
+  })
+  const indexed = useEffectEvent(() => !!row.indexed)
+  const local = row.cached && row.threadKey
   useEffect(() => {
     let stopped = false
     let timer: number
     const key = JSON.stringify([tab, id])
+    if (local) {
+      void loadHistory({ name, site, path, threadKey: local, preview: '', time: '', unread: false })
+        .then((saved) => {
+          if (!stopped) report(id, saved)
+        })
+        .catch(() => {
+          if (!stopped) report(id, null)
+        })
+      return () => {
+        stopped = true
+      }
+    }
+    if (tab === undefined) return
+    const target = { tab, name, path }
+    let last = ''
     async function read(first: boolean) {
       if (stopped || document.hidden) return
-      const target = { tab, name, path }
       try {
         // WhatsApp changes its active row's tabindex. Read an already-open
         // thread directly instead of clicking the contact a second time.
         let lines = await readThread(site, target, false)
         if (first && !stopped && !document.hidden && (retry > 0 || !attempted.has(key))) {
           attempted.add(key)
-          if (lines === null) lines = await readThread(site, target, true)
+          if (lines === null) lines = await readThread(site, target, true, indexed())
         }
         if (stopped || document.hidden) return
-        report(id, Array.isArray(lines) ? lines : null)
+        if (!Array.isArray(lines)) {
+          last = ''
+          report(id, null)
+        } else {
+          const stamp = JSON.stringify(lines)
+          if (stamp !== last) {
+            const result = await save(lines)
+            if (stopped || document.hidden) return
+            last = stamp
+            report(id, result)
+            if (path || result.some((line) => line.threadKey)) refreshDirectory?.()
+          }
+        }
       } catch {
         if (!stopped && !document.hidden) report(id, null)
       } finally {
@@ -71,7 +119,7 @@ function Reader({
       stopped = true
       window.clearTimeout(timer)
     }
-  }, [id, tab, site, name, path, report, attempted, retry])
+  }, [id, tab, site, name, path, report, attempted, retry, local, refreshDirectory])
   return null
 }
 
@@ -100,12 +148,16 @@ function Thread({
     return identity(route || chat.latest).id
   })
   const [adding, add] = useState(false)
-  const recipient = rows.find((r) => identity(r).id === to) ?? chat.latest
+  const recipient =
+    rows.find((r) => !r.cached && identity(r).id === to) ??
+    rows.find((r) => !r.cached) ??
+    chat.latest
   const recipientId = identity(recipient).id
   const draft = drafts[recipientId] ?? ''
   const person = people.find((p) => p.id === chat.id)
   const list = useRef<HTMLDivElement>(null)
-  const tabFor = (r: ChatRow) => live?.state?.sources[r.site || 'whatsapp']?.tab
+  const tabFor = (r: ChatRow) =>
+    r.cached ? undefined : live?.state?.sources[r.site || 'whatsapp']?.tab
   const tab = tabFor(recipient)
   const site = recipient.site || 'whatsapp'
   const label = labels[site]
@@ -113,25 +165,79 @@ function Thread({
     (id: string, result: Result) =>
       set((prev) => ({
         ...prev,
-        [id]: { lines: result ?? prev[id]?.lines ?? [], verified: result !== null },
+        [id]: {
+          lines: result?.length ? result : (prev[id]?.lines ?? []),
+          verified: result !== null,
+        },
       })),
     [],
   )
   const pending = rows.filter(
-    (r) => tabFor(r) !== undefined && responses[identity(r).id] === undefined,
+    (r) => (r.cached || tabFor(r) !== undefined) && responses[identity(r).id] === undefined,
   )
   const failed = rows.filter((r) => responses[identity(r).id]?.verified === false)
   const lines = timeline(
     rows.map((row) => {
-      const messages = tabFor(row) === undefined ? row.messages : responses[identity(row).id]?.lines
+      const messages =
+        !row.cached && tabFor(row) === undefined ? row.messages : responses[identity(row).id]?.lines
       if (messages?.length) return messages.map((line): Part => ({ line, row }))
       if (!row.preview || pending.includes(row)) return []
       return [{ row, preview: true, line: { text: row.preview, time: row.time, outgoing: false } }]
     }),
   )
-  useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight
-  }, [lines.length, lines.at(-1)?.line.text])
+  const wa = rows.find((r) => r.site === 'whatsapp' && tabFor(r) !== undefined)
+  const waResponse = wa && responses[identity(wa).id]
+  const [loading, setLoading] = useState(false)
+  const [hint, setHint] = useState('')
+  useEffect(() => setHint(''), [waResponse?.lines.length])
+  const position = useRef<{ height: number; top: number } | null>(null)
+  const bottom = useRef(true)
+  const alive = useRef(true)
+  useEffect(
+    () => () => {
+      alive.current = false
+    },
+    [],
+  )
+  async function earlier() {
+    const view = list.current
+    if (!wa || !waResponse?.verified || !view || loading || position.current) return
+    const tab = tabFor(wa)
+    if (tab === undefined) return
+    const previous = waResponse.lines
+    if (previous.length >= 2500) return setHint('Local history limit reached.')
+    position.current = { height: view.scrollHeight, top: view.scrollTop }
+    bottom.current = false
+    setLoading(true)
+    setHint('')
+    try {
+      const target = { tab, name: wa.name }
+      const active = () => alive.current && !document.hidden
+      const page = await findEarlier(previous, (before) => olderThread(target, before), active)
+      if (!active()) return
+      if (!page) return setHint('Still moving through saved messages. Select again to continue.')
+      if (!page.length) return setHint('No earlier text loaded. Check WhatsApp Web or try again.')
+      const saved = await saveHistory(wa, page)
+      const result = saved.some((m) => m.threadKey) ? saved : mergeHistory(previous, page)
+      if (!alive.current || document.hidden) return
+      report(identity(wa).id, result)
+      if (result.length <= previous.length) setHint('No additional text loaded.')
+    } catch {
+      setHint('Couldn’t verify this page. Open the same chat in WhatsApp Web and retry.')
+    } finally {
+      setLoading(false)
+    }
+  }
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el) return
+    if (position.current) {
+      if (!loading) {
+        el.scrollTop = position.current.top + el.scrollHeight - position.current.height
+        position.current = null
+      }
+    } else if (bottom.current) el.scrollTop = el.scrollHeight
+  }, [lines.length, lines.at(-1)?.line.text, loading])
   async function review(copy: boolean) {
     if (tab === undefined) return
     if (!responses[recipientId]?.verified) {
@@ -154,7 +260,7 @@ function Thread({
       {rows.map((row) => {
         const source = tabFor(row),
           id = identity(row).id
-        return source === undefined ? null : (
+        return source === undefined && !row.cached ? null : (
           <Reader
             row={row}
             tab={source}
@@ -202,11 +308,13 @@ function Thread({
             <Brand source={r.site || 'whatsapp'} />
             <small>
               {!!responses[id]?.lines.length && 'Showing the last verified messages. '}
-              {(r.site || 'whatsapp') === 'whatsapp' && !live?.state?.build
-                ? 'Reload Ito Connector in Chrome to enable WhatsApp chat switching.'
-                : 'Couldn’t verify this chat. Select it in ' +
-                  labels[r.site || 'whatsapp'] +
-                  ' and retry.'}
+              {r.cached
+                ? 'Couldn’t read this saved conversation.'
+                : (r.site || 'whatsapp') === 'whatsapp' && !live?.state?.build
+                  ? 'Reload Ito Connector in Chrome to enable WhatsApp chat switching.'
+                  : 'Couldn’t verify this chat. Select it in ' +
+                    labels[r.site || 'whatsapp'] +
+                    ' and retry.'}
             </small>
             <button
               className="quiet"
@@ -218,7 +326,32 @@ function Thread({
           </div>
         )
       })}
-      <div className="conversation" ref={list}>
+      <div
+        className="conversation"
+        ref={list}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+        }}
+      >
+        {!!waResponse?.verified && !!waResponse.lines.length && live?.state?.build === '0.5.0' && (
+          <div className="history-control">
+            <button className="quiet" disabled={loading} onClick={() => void earlier()}>
+              <Brand source="whatsapp" />
+              {loading ? 'Loading…' : 'Earlier messages'}
+            </button>
+            {hint && <small role="status">{hint}</small>}
+          </div>
+        )}
+        {rows.some((r) => r.cached) && (
+          <div className="dateline">
+            Saved locally ·{' '}
+            {rows
+              .filter((r) => r.cached)
+              .map((r) => labels[r.site])
+              .join(' · ')}
+          </div>
+        )}
         {pending.length > 0 && (
           <p className="empty">
             Opening {pending.map((r) => labels[r.site || 'whatsapp']).join(' · ')}…
@@ -231,7 +364,7 @@ function Thread({
           </p>
         )}
         {messageGroups(lines).map(({ line, row, preview, divider, marker, time }, i) => (
-          <Fragment key={identity(row).id + ':' + i}>
+          <Fragment key={identity(row).id + ':' + (line.id ?? i)}>
             {divider && <div className="dateline">{divider}</div>}
             <div
               title={[labels[row.site || 'whatsapp'], line.author, line.time]
@@ -317,8 +450,9 @@ function Thread({
                   onChange={(event) => choose(event.target.value)}
                 >
                   {rows.map((r) => (
-                    <option key={identity(r).id} value={identity(r).id}>
+                    <option key={identity(r).id} value={identity(r).id} disabled={r.cached}>
                       {labels[r.site || 'whatsapp']}
+                      {r.cached ? ' · Saved' : ''}
                     </option>
                   ))}
                   {unavailable.map((a) => (
@@ -342,7 +476,11 @@ function Thread({
         </div>
       ) : (
         <div className="row preview-note">
-          <small>Snapshot only. Connect for updates and replies.</small>
+          <small>
+            {recipient.cached
+              ? 'Saved locally. Open the live chat for updates and replies.'
+              : 'Snapshot only. Connect for updates and replies.'}
+          </small>
           <button className="quiet" onClick={() => open('accounts')}>
             Accounts
           </button>
@@ -360,7 +498,7 @@ export function LiveInbox() {
   // Returning from a source tab restores the selection. Only a user choice
   // can switch the source again, even if Chrome remounts the readers.
   const [attempted] = useState(() => new Set<string>())
-  const rows = state?.chats ?? []
+  const rows = live?.directory ?? []
   const groups = conversations(rows, prefs.groups)
   const filtered = groups.filter((g) =>
     normalized(
@@ -401,7 +539,7 @@ export function LiveInbox() {
                 <span className="row">
                   <span className="name">{g.name}</span>
                   <span className="grow" />
-                  <small>{row.time}</small>
+                  <small>{row.cached ? 'Saved' : row.time}</small>
                 </span>
                 <small className="row">
                   <Brand source={row.site || 'whatsapp'} />
@@ -419,6 +557,7 @@ export function LiveInbox() {
         ) : !filtered.length ? (
           <p className="empty">No matching chats.</p>
         ) : null}
+        {!!rows.length && <MoreChats />}
         {!!rows.length && <ConnectionStatus />}
         <div className="row archives">
           {!!stored.chats.length && (
@@ -439,7 +578,10 @@ export function LiveInbox() {
             (current.accounts[0].replyVia || '') +
             JSON.stringify(
               current.rows
-                .map((r) => [identity(r).id, state?.sources[r.site || 'whatsapp']?.tab])
+                .map((r) => [
+                  identity(r).id,
+                  r.cached ? r.threadKey : state?.sources[r.site || 'whatsapp']?.tab,
+                ])
                 .sort(),
             )
           }

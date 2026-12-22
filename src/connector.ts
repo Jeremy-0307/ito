@@ -1,10 +1,22 @@
-import { addresses, collect, openSource, thread, prepare, type Platform } from './live.ts'
+import {
+  addresses,
+  collect,
+  openSource,
+  thread,
+  olderThread,
+  indexWhatsApp,
+  prepare,
+  type Platform,
+} from './live.ts'
 
 const home = 'http://127.0.0.1:4197/'
 type Command = {
   action?: unknown
   site?: unknown
   inbox?: unknown
+  before?: unknown
+  tab?: unknown
+  indexed?: unknown
   chat?: { name?: unknown; tab?: unknown; path?: unknown }
 }
 
@@ -32,9 +44,18 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
   const inbox = url.hash === '#messages'
   if (request.action === 'prepare' && request.inbox === inbox) return prepare(inbox, tab.windowId)
   if (request.action === 'read' && request.inbox === inbox) return collect(inbox, tab.windowId)
+  if (
+    request.action === 'index-whatsapp' &&
+    inbox &&
+    typeof request.tab === 'number' &&
+    Number.isInteger(request.tab)
+  ) {
+    return indexWhatsApp(request.tab, tab.windowId)
+  }
 
   if (
-    !['open', 'thread', 'refresh-thread'].includes(String(request.action)) ||
+    typeof request.action !== 'string' ||
+    !['open', 'thread', 'refresh-thread', 'older-thread'].includes(request.action) ||
     typeof request.site !== 'string' ||
     !Object.hasOwn(addresses, request.site)
   )
@@ -59,8 +80,24 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
       tab: source,
       ...(site === 'x' && typeof path === 'string' ? { path } : {}),
     }
+    if (request.action === 'older-thread') {
+      const { before } = request
+      if (
+        site !== 'whatsapp' ||
+        (before !== undefined &&
+          (typeof before !== 'string' || !before.trim() || before.length > 512))
+      )
+        throw Error('Invalid history request')
+      return olderThread(target, tab.windowId, before)
+    }
     if (request.action === 'thread' || request.action === 'refresh-thread')
-      return thread(site, target, tab.windowId, request.action === 'thread')
+      return thread(
+        site,
+        target,
+        tab.windowId,
+        request.action === 'thread',
+        request.indexed === true,
+      )
     return openSource(site, target, tab.windowId, true)
   }
   if (request.action !== 'open') throw Error('Missing conversation')

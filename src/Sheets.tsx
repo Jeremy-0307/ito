@@ -4,7 +4,8 @@ import { embedFor, postFromUrl } from './embeds'
 import { PostViewer } from './PostViewer'
 import { AccountPicker, LinkByName } from './LinkAccounts'
 import { Balance, SourceFilter, Original, EntryActions, postTitle } from './Feed'
-import { LiveSources, Shortcuts } from './LivePanel'
+import { LiveSources, LocalHistorySettings, Shortcuts } from './LivePanel'
+import { clearHistory } from './localHistory'
 import { Action, Photo, Brand } from './ui'
 import { empty, link, merge, parseChat, parseLibrary, type Entry } from './data'
 import { type Sheet, initial, useApp } from './state'
@@ -249,8 +250,9 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
         {sheet === 'accounts' && (
           <>
             <h2>Accounts</h2>
-            {live?.inbox && <LinkByName />}
             <LiveSources inbox={live?.inbox} settings />
+            {live?.inbox && <LocalHistorySettings />}
+            {live?.inbox && <LinkByName />}
           </>
         )}
         {sheet === 'settings' && (
@@ -274,6 +276,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
               Loading thumbnails shares displayed video IDs with YouTube’s image servers.
             </small>
             {live ? <LiveSources inbox={live.inbox} settings /> : <Shortcuts />}
+            <LocalHistorySettings />
             <button className="pick" onClick={() => open('import')}>
               Import library
             </button>
@@ -283,9 +286,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
             <button className="quiet danger" onClick={() => open('clear')}>
               Clear local data
             </button>
-            <small>
-              {live ? 'Ito · Chat previews stay in memory' : 'Ito · Stored only in this browser'}
-            </small>
+            <small>Ito · Stored only in this browser</small>
           </>
         )}
         {sheet === 'snapshot' && <Snapshot />}
@@ -294,7 +295,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
             <h2>Clear local data?</h2>
             <p>
               {live?.personal
-                ? 'Remove all imports, linked accounts, bookmarks and preferences from Ito? Your source tabs stay signed in.'
+                ? 'Remove saved chat history, imports, linked accounts, bookmarks and preferences from Ito? Your source tabs stay signed in.'
                 : 'This removes all imports, bookmarks, and preferences from this browser. Original files stay unchanged.'}
             </p>
             <div className="row">
@@ -305,6 +306,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
                 className="danger"
                 onClick={async () => {
                   try {
+                    if (live?.personal) await clearHistory()
                     await commit(empty)
                     live?.clear()
                     update(initial)

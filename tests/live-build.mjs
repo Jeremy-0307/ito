@@ -43,7 +43,7 @@ const source = [
 const wa = source[3]
 wa.document.body.insertAdjacentHTML(
   'beforeend',
-  '<div id="main"><div data-testid="conversation-info-header-chat-title-name">Contact</div><div data-testid="conversation-panel-messages"><div role="row"><div data-pre-plain-text="[10:45] Contact: "><div data-testid="quoted-message"><span class="selectable-text">Earlier</span></div><span data-testid="selectable-text">WA body</span></div></div></div></div>',
+  '<div id="main"><div data-testid="conversation-info-header-chat-title-name">Contact</div><div data-testid="conversation-panel-messages"><div role="row" data-id="false_fixture@test_2"><div data-pre-plain-text="[10:45] Contact: "><div data-testid="quoted-message"><span class="selectable-text">Earlier</span></div><span data-testid="selectable-text">WA body</span></div></div></div></div>',
 )
 source.push(
   page(
@@ -85,7 +85,7 @@ const api = {
         URL,
         URLSearchParams,
       })
-      return [{ result: structuredClone(result) }]
+      return [{ result: structuredClone(await result) }]
     },
   },
 }
@@ -155,6 +155,41 @@ const other = await new Promise((resolve) =>
 )
 assert.equal(other.value.library.entries.length, 0)
 assert.equal(calls.length, 0)
+// Only an active inbox may page an already-selected WhatsApp thread.
+assert.equal(manifest.version, '0.5.0')
+const historyRequest = {
+  action: 'older-thread',
+  site: 'whatsapp',
+  chat: { name: 'Contact', tab: 3 },
+  before: 'false_fixture@test_2',
+}
+const inboxSender = { ...sender(), url: 'http://127.0.0.1:4197/#messages' }
+const history = (patch = {}, from = inboxSender) =>
+  new Promise((resolve) => external({ ...historyRequest, ...patch }, from, resolve))
+assert.equal((await history({}, sender())).ok, false)
+assert.equal((await history({ site: 'instagram' })).ok, false)
+assert.equal((await history({ before: 1 })).ok, false)
+assert.equal((await history({ chat: undefined })).ok, false)
+assert.equal(
+  (await history({}, { ...inboxSender, tab: { active: true, windowId: 9 } })).value,
+  null,
+)
+assert.equal(calls.length, 0)
+const panel = wa.document.querySelector('[data-testid=conversation-panel-messages]')
+panel.insertAdjacentHTML(
+  'afterbegin',
+  '<div role="row" data-id="false_fixture@test_1"><div data-pre-plain-text="[10:44] Contact: "><span class="selectable-text">Earlier message</span></div></div>',
+)
+const pageResult = await history()
+assert.equal(pageResult.ok, true)
+assert.deepEqual(
+  pageResult.value.map((line) => line.text),
+  ['Earlier message', 'WA body'],
+)
+assert.equal(pageResult.value[0].threadKey, 'whatsapp/fixture@test')
+assert.deepEqual(calls, [3])
+panel.firstElementChild.remove()
+calls.length = 0
 globalThis.chrome = {
   runtime: {
     sendMessage(id, data, respond) {

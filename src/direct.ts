@@ -7,9 +7,17 @@ export type Preview = {
   avatar?: string
   path?: string
 }
-export type ChatRow = Preview & { site: ChatSite; messages?: Line[] }
+export type ChatRow = Preview & {
+  site: ChatSite
+  messages?: Line[]
+  threadKey?: string
+  cached?: boolean
+  indexed?: boolean
+}
 export type ChatTarget = { name: string; tab: number; path?: string }
 export type Line = {
+  id?: string
+  threadKey?: string
   text: string
   outgoing: boolean
   time?: string
@@ -105,8 +113,9 @@ export function directList(site: 'x' | 'instagram', select?: { name: string; pat
 // search the entire page for a conversation, type in a composer or send.
 export function selectedThread(
   site: ChatSite,
-  target: { name: string; path?: string },
-): Line[] | null {
+  target: { name: string; path?: string; older?: boolean; before?: string },
+): Line[] | null | Promise<Line[] | null> {
+  if (target.older && site !== 'whatsapp') return null
   const { origin, pathname } = location
   const lines: Line[] = []
   const text = (e?: HTMLElement | null) => e?.innerText?.trim() ?? ''
@@ -187,7 +196,18 @@ export function selectedThread(
     const box = (bubble ?? node).getBoundingClientRect(),
       parent = container.getBoundingClientRect()
     const outgoing = sent ?? box.left - parent.left > parent.right - box.right
+    // Only stable identifiers exposed by the rendered message. Do not log them.
+    const id =
+      site === 'whatsapp'
+        ? bubble?.closest('[data-id]')?.getAttribute('data-id')
+        : site === 'instagram'
+          ? cards.getAttribute('data-message-id') || cards.getAttribute('data-item-id')
+          : cards.getAttribute('data-testid') || node.getAttribute('data-testid')
+    const peer = site === 'whatsapp' && id?.match(/^(?:true|false)_([^_]+@[^_]+)_/i)?.[1]
+    const threadKey = site === 'whatsapp' ? peer && 'whatsapp/' + peer : pathname.replace(/\/$/, '')
     lines.push({
+      ...(id ? { id } : {}),
+      ...(threadKey ? { threadKey } : {}),
       text: body.slice(0, 10000),
       outgoing,
       time,
@@ -200,43 +220,104 @@ export function selectedThread(
     if (origin !== 'https://web.whatsapp.com' || pathname !== '/') return null
     const main = document.querySelector('#main')
     if (!main) return null
-    const header =
-      main.querySelector<HTMLElement>('[data-testid=conversation-info-header-chat-title-name]') ??
-      main.querySelector<HTMLElement>('header span[title]')
-    if (text(header) !== target.name) return null
-    // A message can match both a row and a nested direction wrapper. Iterate
-    // its metadata node once and skip the quoted excerpt, not the reply.
-    for (const content of main.querySelectorAll<HTMLElement>(
-      ':is([data-testid=conversation-panel-messages] [role=row],.message-in,.message-out) [data-pre-plain-text]',
-    )) {
-      const row = content.closest<HTMLElement>('[role=row],.message-in,.message-out')!
-      const body = [
-        ...content.querySelectorAll<HTMLElement>(
-          '[data-testid=selectable-text],span.selectable-text',
-        ),
-      ].find(
-        (n) =>
-          n.closest('[data-pre-plain-text]') === content &&
-          !n.closest('[data-testid=quoted-message],[hidden],[aria-hidden=true],[inert]') &&
-          n.checkVisibility?.({ visibilityProperty: true }) !== false,
+    const anchors: HTMLElement[] = []
+    const read = () => {
+      if (
+        location.origin !== origin ||
+        location.pathname !== pathname ||
+        document.querySelector('#main') !== main
       )
-      if (!body) continue
-      const meta = content.getAttribute('data-pre-plain-text')?.match(/^\[([^\]]+)\]\s*(.*?):\s*$/)
-      const sent =
-        content.closest('.message-out') || row.querySelector('[data-icon=tail-out]')
-          ? true
-          : content.closest('.message-in') || row.querySelector('[data-icon=tail-in]')
-            ? false
-            : undefined
-      append(
-        body,
-        main,
-        meta?.[1] || text(row.querySelector('[data-testid=msg-meta]')),
-        meta?.[2],
-        body,
-        false,
-        sent,
-      )
+        return false
+      const header =
+        main.querySelector<HTMLElement>('[data-testid=conversation-info-header-chat-title-name]') ??
+        main.querySelector<HTMLElement>('header span[title]')
+      if (!target.name.trim() || text(header) !== target.name) return false
+      anchors.length = lines.length = 0
+      // A message can match both a row and a nested direction wrapper. Iterate
+      // its metadata node once and skip the quoted excerpt, not the reply.
+      for (const content of main.querySelectorAll<HTMLElement>(
+        ':is([data-testid=conversation-panel-messages] [role=row],.message-in,.message-out) [data-pre-plain-text]',
+      )) {
+        const row = content.closest<HTMLElement>('[role=row],.message-in,.message-out')!
+        const body = [
+          ...content.querySelectorAll<HTMLElement>(
+            '[data-testid=selectable-text],span.selectable-text',
+          ),
+        ].find(
+          (n) =>
+            n.closest('[data-pre-plain-text]') === content &&
+            !n.closest('[data-testid=quoted-message],[hidden],[aria-hidden=true],[inert]') &&
+            n.checkVisibility?.({ visibilityProperty: true }) !== false,
+        )
+        if (!body) continue
+        const meta = content
+          .getAttribute('data-pre-plain-text')
+          ?.match(/^\[([^\]]+)\]\s*(.*?):\s*$/)
+        const sent =
+          content.closest('.message-out') || row.querySelector('[data-icon=tail-out]')
+            ? true
+            : content.closest('.message-in') || row.querySelector('[data-icon=tail-in]')
+              ? false
+              : undefined
+        const count = lines.length
+        append(
+          body,
+          main,
+          meta?.[1] || text(row.querySelector('[data-testid=msg-meta]')),
+          meta?.[2],
+          body,
+          false,
+          sent,
+        )
+        if (lines.length > count) anchors.push(content)
+      }
+      return new Set(lines.map((line) => line.threadKey).filter(Boolean)).size <= 1
+    }
+    if (!read()) return null
+    if (target.older) {
+      // The normal reader returns the newest 100. Page any earlier rendered rows
+      // first, keeping a short overlap so the caller can verify the join.
+      const first = target.before
+        ? lines.findIndex((line) => line.id === target.before)
+        : Math.max(0, lines.length - 100)
+      if (!lines.length) return target.before ? null : []
+      if (first < 0) return null
+      const anchor = lines[first]
+      const signature = (line: Line) =>
+        JSON.stringify([line.time, line.author, line.outgoing, line.text])
+      const matches = (line: Line) =>
+        anchor.id ? line.id === anchor.id : !line.id && signature(line) === signature(anchor)
+      const page = (index: number) => lines.slice(Math.max(0, index - 97), index + 3)
+      if (lines.filter(matches).length !== 1) return null
+      if (first > 0) return page(first)
+      const oldest = anchors[0]
+      let scroller = oldest.parentElement
+      while (scroller && scroller !== main) {
+        if (
+          scroller.clientHeight > 0 &&
+          scroller.scrollHeight > scroller.clientHeight &&
+          /^(auto|scroll|overlay)$/.test(window.getComputedStyle(scroller).overflowY)
+        )
+          break
+        scroller = scroller.parentElement
+      }
+      if (!scroller || scroller === main) return []
+      // One upward scroll per explicit request. Never scroll the sidebar or
+      // page, focus the tab, or click anything to make history available.
+      const panel = scroller
+      const offset = oldest.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom
+      panel.scrollTop += Math.min(-1, offset)
+      return (async () => {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          await new Promise((resolve) => window.setTimeout(resolve, 300))
+          if (!panel.isConnected || !read()) return null
+          const index = lines.findIndex(matches)
+          if (index < 0 || lines.filter(matches).length !== 1 || !panel.contains(anchors[index]))
+            return null
+          if (index > 0) return page(index)
+        }
+        return []
+      })()
     }
   } else if (site === 'instagram') {
     if (origin !== 'https://www.instagram.com' || !/^\/direct\/t\/[\w-]+\/?$/.test(pathname))

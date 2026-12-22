@@ -31,13 +31,22 @@ The connector finds items in your signed-in tabs. Embeds cannot discover your pe
 
 ### Chats and linked profiles
 
-Selecting a conversation opens that row in its service and can mark the chat read. Ito checks the selected name or thread path before displaying up to 100 loaded text messages. Visible shared Instagram post thumbnails can appear in the timeline. Voice notes and older history stay in the source. The reply control copies a draft to your system clipboard and opens the source conversation. Paste, review and send there.
+Open [the inbox](http://127.0.0.1:4197/#messages) with the source tabs in the same Chrome window. Selecting a live conversation can mark all its linked chats read. Ito checks the active chat in each service and saves verified text locally as you read. A chat marked Saved opens a local copy when the live row is unavailable.
+
+With Ito Connector 0.5.0, use these controls for WhatsApp Web.
+
+- If a chat is missing, select the sliders beside search, then Find more chats. Ito scrolls through up to 400 chat titles and previews without opening conversations. Search again after the scan. Repeat the scan after reloading Ito.
+- For older text, scroll to the top of the conversation in Ito and select Earlier messages. This can move the conversation in WhatsApp Web. Repeat while more text is available.
+
+Each live read returns up to 100 messages per service. Ito can keep more across reads, but gaps are possible. Instagram and X depend on the messages their tabs have loaded. Voice notes stay in the original service. The [connector guide](docs/tab-reader.md) covers matching, scrolling and storage limits.
 
 Open the info button in a chat or Edit linked accounts on a profile. Choose Add account to add one service, or the pencil beside a link to replace just that account. Use the exact WhatsApp or Instagram chat title for messages. Choose X chats from the visible inbox. Instagram and X usernames or profile URLs link posts. The unlink button separates a single account. Edit profile changes the local display name and default reply service without renaming any source chat.
 
-A linked person appears once in the inbox, with one timeline across their visible chats. The latest source appears in the inbox. Inside a conversation, a small source icon and timestamp mark each change of service or time gap. Ito uses available local timestamps and preserves the order of each service when times are missing. Choose the reply service beside the draft. Switching services preserves a separate draft for each while the thread stays open.
+A linked person appears once in the inbox, with one timeline across their available chats. The latest source appears in the inbox. Inside a conversation, a small source icon and timestamp mark each change of service or time gap. Ito uses available local timestamps and preserves the order of each service when times are missing.
 
-You can link one chat per service for each person. Opening the timeline can mark all of its loaded conversations read. Equal names never link people automatically. Unlinking splits the chats back into separate rows.
+You can link one chat per service for each person. Equal names never link people automatically. Unlinking splits the chats back into separate rows.
+
+Choose the reply service beside the draft. Switching services preserves a separate draft for each while the thread stays open. The reply control copies your draft to the system clipboard and opens the source conversation. Paste, review and send there.
 
 ### Snapshots
 
@@ -69,9 +78,13 @@ Each port has its own browser storage. The personal server takes a snapshot of t
 
 The importer accepts up to 50 MB per file. Tags are JSON arrays. Descriptions are limited to the first 360 characters. Rows without a recognized link, video or channel are skipped. Links are deduplicated by URL. Channel identity comes from the ID. Videos without a channel remain searchable. Dates on entries refer to publication.
 
-## Library storage
+## Local storage
 
-Imports go into IndexedDB, with linked profile names and identifiers, preferences, bookmarks and opened-link history in local storage. Browser data is unencrypted application storage. Anyone using that browser profile can access it. Keep original exports outside the checkout. Clearing browser data or using Settings → Clear local data removes your local copy. Keep your original files as a backup.
+Ito keeps imports and saved chats in separate IndexedDB stores. Linked profile names and identifiers, preferences, bookmarks and opened-link history use local storage. Ito does not encrypt this browser data. Anyone using the same browser profile can access it.
+
+Ito saves up to 2,500 messages per verified source thread. Deleting a message in the source service may leave a copy in Ito. Use Settings → Local history → Clear history… → Clear saved history to remove saved chats while keeping linked accounts, imports and original messages. Opening a live chat can save it again.
+
+Settings → Clear local data removes saved history, imports, linked accounts, bookmarks and preferences. Keep original exports outside the checkout as a backup.
 
 Thumbnail loading starts off. Enabling it requests video images from YouTube as items approach the viewport. Opening an original visits the source site. The web app has no hosted database. Closing the preview stops its polling.
 

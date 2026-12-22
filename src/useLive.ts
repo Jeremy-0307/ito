@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useEffectEvent, useState, useMemo } from 'react'
 import { identity, type Identity } from './people'
-import type { LiveState } from './live'
-import { ConnectorRefusal, personal, scanLocal } from './personal'
+import type { ChatRow, LiveState } from './live'
+import { ConnectorRefusal, personal, scanLocal, indexWhatsApp } from './personal'
+import { listHistory } from './localHistory'
+import { inboxDirectory } from './inboxDirectory'
 import { parseSnapshot } from './snapshot'
 
 // Chrome can keep the original document URL as the external message sender
@@ -11,10 +13,37 @@ export function useLive(inbox: boolean, chatId = '') {
   const [contacts, remember] = useState<Identity[]>([])
   const [feed, keep] = useState<LiveState['library']>()
   const [state, setState] = useState<LiveState>()
+  const [history, setHistory] = useState<ChatRow[]>([])
+  const [scanned, setScanned] = useState<{ tab: number; rows: ChatRow[] }>()
+  const [scanning, scanningNow] = useState(false)
+  const [visible, show] = useState(!document.hidden)
+  const [historyIssue, warn] = useState(false)
   const [snapshot, setSnapshot] = useState<ReturnType<typeof parseSnapshot>>()
   const [issue, setIssue] = useState<Error>()
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision((n) => n + 1), [])
+  const reloadHistory = useCallback(() => {
+    void listHistory()
+      .then(setHistory)
+      .catch(() => warn(true))
+  }, [])
+  useEffect(() => {
+    if (personal && inbox && visible) reloadHistory()
+  }, [inbox, visible, reloadHistory])
+  async function moreChats() {
+    const tab = state?.sources.whatsapp?.tab
+    if (!inbox || tab == null || scanning || snapshot) return
+    scanningNow(true)
+    try {
+      const rows = await indexWhatsApp(tab)
+      if (!rows?.length) throw Error()
+      setScanned({ tab, rows })
+      refresh()
+      return rows.length
+    } finally {
+      scanningNow(false)
+    }
+  }
   const reopen = useEffectEvent(() => {
     if (inbox && chatId) window.sessionStorage.setItem('ito.pendingChat', chatId)
     location.reload()
@@ -27,6 +56,7 @@ export function useLive(inbox: boolean, chatId = '') {
     async function sync() {
       const ticket = ++generation
       window.clearTimeout(timeout)
+      show(!document.hidden)
       if (document.hidden) {
         if (inbox) setState(undefined)
         return
@@ -65,19 +95,35 @@ export function useLive(inbox: boolean, chatId = '') {
       document.removeEventListener('visibilitychange', sync)
     }
   }, [inbox, revision, snapshot])
-  const known = useMemo(
-    () => (snapshot ? snapshot.inbox.chats.map(identity) : contacts),
-    [snapshot, contacts],
-  )
   const current = state && !!state.sources.whatsapp === inbox ? state : undefined
   const backup = inbox ? snapshot?.inbox : snapshot?.feed
+  const directory = useMemo(() => {
+    if (!visible || !inbox) return []
+    if (snapshot) return snapshot.inbox.chats
+    const indexed = scanned && scanned.tab === current?.sources.whatsapp?.tab ? scanned.rows : []
+    return inboxDirectory(current?.chats ?? [], indexed, history)
+  }, [current, snapshot, history, visible, inbox, scanned])
+  const known = useMemo(
+    () =>
+      inbox ? directory.map(identity) : snapshot ? snapshot.inbox.chats.map(identity) : contacts,
+    [inbox, directory, snapshot, contacts],
+  )
   return personal
     ? {
         state: current ?? backup,
         inbox,
         feed: inbox ? (feed ?? snapshot?.feed.library) : undefined,
         contacts: known,
-
+        directory,
+        scanning,
+        moreChats,
+        historyIssue,
+        reloadHistory,
+        historyCount: history.length,
+        forgetHistory: () => {
+          setHistory([])
+          setScanned(undefined)
+        },
         refresh,
         personal,
         offline: !!issue,
@@ -86,6 +132,8 @@ export function useLive(inbox: boolean, chatId = '') {
         snapshot: !!backup,
         load: (text: string) => setSnapshot(parseSnapshot(text)),
         clear: () => {
+          setHistory([])
+          setScanned(undefined)
           setSnapshot(undefined)
           remember([])
           keep(undefined)

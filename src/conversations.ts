@@ -92,6 +92,11 @@ export function conversations(rows: ChatRow[], groups: Group[], now = Date.now()
   return [...byPerson.values()].sort((a, b) => time(b.latest) - time(a.latest))
 }
 
+// Reuse the formatters across the full inbox and older pages of a thread.
+const shortDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' })
+const longDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' })
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+
 export function stampFor(part: Part, now = Date.now()) {
   const raw = part.line.time?.trim()
   const ms = chatTime(raw, now)
@@ -105,14 +110,8 @@ export function stampFor(part: Part, now = Date.now()) {
       ? 'Today'
       : date.toDateString() === yesterday.toDateString()
         ? 'Yesterday'
-        : date.toLocaleDateString('en', {
-            month: 'short',
-            day: 'numeric',
-            ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
-          })
-  const time = raw?.includes(':')
-    ? date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-    : raw
+        : (date.getFullYear() === today.getFullYear() ? shortDate : longDate).format(date)
+  const time = raw?.includes(':') ? clock.format(date) : raw
   return { day, time, ms }
 }
 

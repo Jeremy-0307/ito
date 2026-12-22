@@ -1,5 +1,5 @@
 import { readLivePosts } from './livePosts.ts'
-import { readLiveChats, showChat } from './liveChats.ts'
+import { readLiveChats, showChat, scanChatList } from './liveChats.ts'
 import {
   directList,
   selectedThread,
@@ -113,8 +113,30 @@ async function selectChat(site: ChatSite, chat: ChatTarget) {
   })
   return !!answer?.result?.opened
 }
-export async function thread(site: ChatSite, chat: ChatTarget, windowId: number, select: boolean) {
+export async function indexWhatsApp(tab: number, windowId: number, name?: string) {
+  const chat = { tab, name: name || '' }
+  if (!(await checkedTab('whatsapp', chat, windowId))) return null
+  const [reply] = await chrome.scripting.executeScript({
+    target: { tabId: tab },
+    func: scanChatList,
+    args: name ? [name] : [],
+  })
+  if (!(await checkedTab('whatsapp', chat, windowId))) return null
+  return reply?.result?.map((row) => ({ ...row, site: 'whatsapp' as const })) ?? null
+}
+
+export async function thread(
+  site: ChatSite,
+  chat: ChatTarget,
+  windowId: number,
+  select: boolean,
+  indexed = false,
+) {
   if (!(await checkedTab(site, chat, windowId))) return null
+  if (indexed && select && site === 'whatsapp') {
+    const found = await indexWhatsApp(chat.tab, windowId, chat.name)
+    if (found?.filter((row) => row.name === chat.name).length !== 1) return null
+  }
   if (select && !(await selectChat(site, chat))) return null
   // Rendering or navigating a DM can take more than one browser frame.
   for (let n = 0; n < (select ? 9 : 1); n++) {
@@ -129,6 +151,17 @@ export async function thread(site: ChatSite, chat: ChatTarget, windowId: number,
   }
   return null
 }
+export async function olderThread(chat: ChatTarget, windowId: number, before?: string) {
+  if (!(await checkedTab('whatsapp', chat, windowId))) return null
+  const [reply] = await chrome.scripting.executeScript({
+    target: { tabId: chat.tab },
+    func: selectedThread,
+    args: ['whatsapp', { name: chat.name, older: true, ...(before ? { before } : {}) }],
+  })
+  if (!(await checkedTab('whatsapp', chat, windowId))) return null
+  return reply?.result ?? null
+}
+
 export async function openSource(
   site: Platform,
   chat?: ChatTarget,
@@ -213,7 +246,7 @@ export async function collect(inbox: boolean, windowId?: number): Promise<LiveSt
   const rows = await Promise.all(sites.map((s) => scan(s, inbox, windowId)))
   return {
     version: 4,
-    build: '0.4.4',
+    build: '0.5.0',
     checked: Date.now(),
     library: toLibrary(rows.flatMap((r) => r.posts)),
     chats: rows.flatMap((r) => r.chats),
