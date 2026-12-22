@@ -165,3 +165,59 @@ test('Instagram shared cards use only large, visible service thumbnails', async 
   assert.equal(messages[0].image, 'https://images.cdninstagram.com/shared')
   await window.close()
 })
+
+test('WhatsApp includes replies once even when a quote precedes each reply', async () => {
+  const { window, run } = fixture(
+    'https://web.whatsapp.com/',
+    `
+    <div id="main">
+      <header><span title="Contact">Contact</span></header>
+      <div data-testid="conversation-panel-messages">
+        <div role="row"><div class="message-out"><div data-pre-plain-text="[10:44] You: ">
+          <div data-testid="quoted-message"><span class="selectable-text">Old text</span></div>
+          <span class="selectable-text">First reply</span>
+        </div></div></div>
+        <div role="row"><span data-icon="tail-in"></span><div data-pre-plain-text="[10:45] Contact: ">
+          <div data-testid="quoted-message">
+            <span data-testid="selectable-text"><a href="https://www.instagram.com/p/abc/">Old link</a></span>
+          </div>
+          <span hidden class="selectable-text">Hidden</span>
+          <span data-right data-testid="selectable-text">Next reply</span>
+        </div></div>
+        <div role="row"><div data-pre-plain-text="[10:46] Contact: ">
+          <div data-testid="quoted-message"><span class="selectable-text">Quote only</span></div>
+        </div></div>
+      </div>
+    </div>`,
+  )
+  const lines = run(selectedThread, 'whatsapp', { name: 'Contact' })
+  assert.equal(lines.length, 2)
+  assert.equal(lines[0].outgoing, true)
+  assert.equal(lines[0].text, 'First reply')
+  assert.equal(lines[1].text, 'Next reply')
+  assert.equal(lines[1].time, '10:45')
+  assert.equal(lines[1].outgoing, false)
+  assert.equal(lines[1].links, undefined)
+  await window.close()
+})
+
+test('a short reply inside an outgoing wide quote inherits the full bubble alignment', async () => {
+  const { window, run } = fixture(
+    'https://web.whatsapp.com/',
+    `
+    <div id="main">
+      <header><span title="Contact">Contact</span></header>
+      <div data-testid="conversation-panel-messages">
+        <div role="row"><div data-right data-pre-plain-text="[10:45] You: ">
+          <div data-testid="quoted-message"><span class="selectable-text">Wide excerpt</span></div>
+          <span class="selectable-text">OK</span>
+        </div></div>
+      </div>
+    </div>`,
+  )
+  const lines = run(selectedThread, 'whatsapp', { name: 'Contact' })
+  assert.equal(lines.length, 1)
+  assert.equal(lines[0].text, 'OK')
+  assert.equal(lines[0].outgoing, true)
+  await window.close()
+})

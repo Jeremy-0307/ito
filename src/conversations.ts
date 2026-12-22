@@ -75,7 +75,7 @@ export function conversations(rows: ChatRow[], groups: Group[], now = Date.now()
     if (!existing) {
       byPerson.set(id, {
         id,
-        name: group?.[0].name ?? row.name,
+        name: group?.[0].alias || group?.[0].name || row.name,
         rows: [row],
         latest: row,
         accounts: group ?? [account],
@@ -141,7 +141,9 @@ export function messageGroups(parts: Part[], now = Date.now()) {
 // next known timestamp in its own chat, without displaying a guessed time.
 export function timeline(streams: Part[][], now = Date.now()) {
   const ordered = streams.flatMap((parts) => {
-    let next = chatTime(parts.at(-1)?.row.time, now) ?? Infinity
+    // Services without any time information must not displace a newer,
+    // timestamped reply at the bottom of the merged conversation.
+    let next = chatTime(parts.at(-1)?.row.time, now) ?? -Infinity
     const result = []
     for (let i = parts.length - 1; i >= 0; i--) {
       const part = parts[i]

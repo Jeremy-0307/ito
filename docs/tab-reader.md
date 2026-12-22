@@ -9,7 +9,7 @@ The optional connector lets the [localhost web app](../README.md) refresh from n
 3. Start Ito with `npm start` and open [the feed](http://127.0.0.1:4197/#feed). Reload existing Ito tabs once after installing or updating the connector. If you want to keep an existing snapshot while testing, open the feed in a new tab instead.
 4. In the same regular window, keep the sources you want open. Select a service in Ito to find its tab or open it. Sign in directly on the service if necessary. Use Accounts for feed tabs and the sliders beside chat search for inbox tabs. Choosing Open missing feeds or Open missing inboxes opens the missing pages in the background.
 
-For an existing installation, update the files in the same folder and click Reload on the Ito Connector card in Chrome. Version 0.4.2 adds direct post links attached to message cards. Links in plain message text work in the web app independently.
+For an existing installation, update the files in the same folder and click Reload on the Ito Connector card in Chrome. The inbox settings show the running version. Version 0.4.4 reads the text of replies in WhatsApp even when a quoted excerpt comes first. It skips the excerpt and uses the full message bubble to check alignment when there is no explicit sender marker.
 
 | Source | Page that Ito reads |
 | --- | --- |

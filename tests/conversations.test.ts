@@ -77,3 +77,15 @@ test('one timeline groups nearby messages, marking changes of app, day or a five
   )
   assert.equal(view[0].time, '09:00')
 })
+
+test('a completely undated service does not bury the latest timestamped reply', () => {
+  const ordered = timeline(
+    [
+      [{ row: wa, line: { text: 'latest', time: '11:55', outgoing: false } }],
+      [{ row: { ...ig, time: '' }, line: { text: 'undated', outgoing: true } }],
+    ],
+    now,
+  )
+  assert.equal(ordered.at(-1)?.line.text, 'latest')
+  assert.equal(ordered[0].line.time, undefined)
+})

@@ -30,7 +30,12 @@ const store = createStore('ito-local-v1', 'library')
 export const readLibrary = async () => (await get<Library>('content', store)) || empty
 export const writeLibrary = (library: Library) => set('content', library, store)
 
+export type ProfileSheet = {
+  accounts: Group
+  onChange?: (id: string) => void
+}
 export type Sheet =
+  | ProfileSheet
   | 'accounts'
   | 'settings'
   | 'import'

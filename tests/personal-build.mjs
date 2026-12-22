@@ -127,6 +127,17 @@ try {
   Object.defineProperty(document, 'hidden', { configurable: true, value: false })
   document.dispatchEvent(new app.Event('visibilitychange'))
   await wait(() => text().includes('Private'), 'restore previews')
+  await wait(
+    () => q('.thread h2')?.textContent === 'Local' && q('.thread-issue'),
+    'restore selected contact after tab changes',
+  )
+  assert.equal(calls.filter((c) => c.action === 'thread').length, 1)
+  q('.thread-issue button').click()
+  await wait(
+    () => q('.bubble.sent')?.textContent.includes('Thread loaded'),
+    'recover from a stale source using retry',
+  )
+  assert.equal(calls.filter((c) => c.action === 'thread').length, 2)
   connected = false
   app.location.hash = '#feed'
   await wait(() => text().includes('Saved video') && !text().includes('Private'), 'restore library')

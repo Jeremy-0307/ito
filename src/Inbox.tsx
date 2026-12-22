@@ -32,7 +32,11 @@ function Reader({
   row,
   tab,
   report,
+  attempted,
+  retry,
 }: {
+  attempted: Set<string>
+  retry: number
   row: ChatRow
   tab: number
   report: (id: string, result: Result) => void
@@ -42,6 +46,7 @@ function Reader({
   useEffect(() => {
     let stopped = false
     let timer: number
+    const key = JSON.stringify([tab, id])
     async function read(first: boolean) {
       if (stopped || document.hidden) return
       const target = { tab, name, path }
@@ -49,13 +54,16 @@ function Reader({
         // WhatsApp changes its active row's tabindex. Read an already-open
         // thread directly instead of clicking the contact a second time.
         let lines = await readThread(site, target, false)
-        if (first && lines === null && !stopped && !document.hidden)
-          lines = await readThread(site, target, true)
+        if (first && !stopped && !document.hidden && (retry > 0 || !attempted.has(key))) {
+          attempted.add(key)
+          if (lines === null) lines = await readThread(site, target, true)
+        }
         if (stopped || document.hidden) return
         report(id, Array.isArray(lines) ? lines : null)
-        timer = window.setTimeout(() => void read(false), 5000)
       } catch {
-        if (!stopped) report(id, null)
+        if (!stopped && !document.hidden) report(id, null)
+      } finally {
+        if (!stopped && !document.hidden) timer = window.setTimeout(() => void read(false), 5000)
       }
     }
     void read(true)
@@ -63,28 +71,34 @@ function Reader({
       stopped = true
       window.clearTimeout(timer)
     }
-  }, [id, tab, site, name, path, report])
+  }, [id, tab, site, name, path, report, attempted, retry])
   return null
 }
 
 type Drafts = Record<string, string>
 function Thread({
   chat,
+  attempted,
   drafts,
   write,
 }: {
   chat: Conversation
+  attempted: Set<string>
   drafts: Drafts
   write: (drafts: Drafts) => void
 }) {
-  const { selectChat, chatId, people, notify, open, live } = useApp()
+  const { selectChat, people, notify, open, live } = useApp()
   const { rows, name } = chat
   const unavailable = chat.accounts.filter(
     (a) => a.dm && !rows.some((r) => identity(r).id === a.id),
   )
-  const [responses, set] = useState<Record<string, Result>>({})
+  const [responses, set] = useState<Record<string, { lines: Line[]; verified: boolean }>>({})
   const [retry, again] = useState<Record<string, number>>({})
-  const [to, choose] = useState(chatId)
+  const preferred = chat.accounts[0].replyVia
+  const [to, choose] = useState(() => {
+    const route = preferred && rows.find((r) => r.site === preferred)
+    return identity(route || chat.latest).id
+  })
   const [adding, add] = useState(false)
   const recipient = rows.find((r) => identity(r).id === to) ?? chat.latest
   const recipientId = identity(recipient).id
@@ -96,16 +110,20 @@ function Thread({
   const site = recipient.site || 'whatsapp'
   const label = labels[site]
   const report = useCallback(
-    (id: string, result: Result) => set((prev) => ({ ...prev, [id]: result })),
+    (id: string, result: Result) =>
+      set((prev) => ({
+        ...prev,
+        [id]: { lines: result ?? prev[id]?.lines ?? [], verified: result !== null },
+      })),
     [],
   )
   const pending = rows.filter(
     (r) => tabFor(r) !== undefined && responses[identity(r).id] === undefined,
   )
-  const failed = rows.filter((r) => responses[identity(r).id] === null)
+  const failed = rows.filter((r) => responses[identity(r).id]?.verified === false)
   const lines = timeline(
     rows.map((row) => {
-      const messages = tabFor(row) === undefined ? row.messages : responses[identity(row).id]
+      const messages = tabFor(row) === undefined ? row.messages : responses[identity(row).id]?.lines
       if (messages?.length) return messages.map((line): Part => ({ line, row }))
       if (!row.preview || pending.includes(row)) return []
       return [{ row, preview: true, line: { text: row.preview, time: row.time, outgoing: false } }]
@@ -116,7 +134,7 @@ function Thread({
   }, [lines.length, lines.at(-1)?.line.text])
   async function review(copy: boolean) {
     if (tab === undefined) return
-    if (!Array.isArray(responses[recipientId])) {
+    if (!responses[recipientId]?.verified) {
       notify('Wait for Ito to verify this chat before replying.')
       return
     }
@@ -137,7 +155,14 @@ function Thread({
         const source = tabFor(row),
           id = identity(row).id
         return source === undefined ? null : (
-          <Reader row={row} tab={source} key={id + ':' + (retry[id] ?? 0)} report={report} />
+          <Reader
+            row={row}
+            tab={source}
+            key={id}
+            report={report}
+            attempted={attempted}
+            retry={retry[id] ?? 0}
+          />
         )
       })}
       <header className="row">
@@ -155,15 +180,33 @@ function Thread({
         )}
         {person && <LinkAccounts compact person={person} />}
       </header>
+      {unavailable.map((a) => (
+        <div key={a.id} className="row thread-issue">
+          <Brand source={a.site} />
+          <small>
+            Show {a.name} in the {labels[a.site]} chat list to load messages.
+          </small>
+          <button
+            className="quiet"
+            onClick={() => void openLocal(a.site).catch(() => notify('Could not open this inbox.'))}
+          >
+            Open inbox
+            <ArrowUpRight />
+          </button>
+        </div>
+      ))}
       {failed.map((r) => {
         const id = identity(r).id
         return (
           <div className="row thread-issue" key={id}>
-            <Brand source={r.site} />
+            <Brand source={r.site || 'whatsapp'} />
             <small>
-              {r.site === 'whatsapp' && !live?.state?.build
+              {!!responses[id]?.lines.length && 'Showing the last verified messages. '}
+              {(r.site || 'whatsapp') === 'whatsapp' && !live?.state?.build
                 ? 'Reload Ito Connector in Chrome to enable WhatsApp chat switching.'
-                : 'Couldn’t verify this chat. Select it in ' + labels[r.site] + ' and retry.'}
+                : 'Couldn’t verify this chat. Select it in ' +
+                  labels[r.site || 'whatsapp'] +
+                  ' and retry.'}
             </small>
             <button
               className="quiet"
@@ -314,13 +357,9 @@ export function LiveInbox() {
   const [drafts, write] = useState<Drafts>({})
   const [query, search] = useState('')
   const state = live?.state
-  useEffect(() => {
-    function hide() {
-      if (document.hidden && !live?.snapshot) selectChat('')
-    }
-    document.addEventListener('visibilitychange', hide)
-    return () => document.removeEventListener('visibilitychange', hide)
-  }, [selectChat, live?.snapshot])
+  // Returning from a source tab restores the selection. Only a user choice
+  // can switch the source again, even if Chrome remounts the readers.
+  const [attempted] = useState(() => new Set<string>())
   const rows = state?.chats ?? []
   const groups = conversations(rows, prefs.groups)
   const filtered = groups.filter((g) =>
@@ -351,7 +390,10 @@ export function LiveInbox() {
               className="contact"
               aria-current={g === current ? 'true' : undefined}
               onClick={() => {
-                if (g !== current) selectChat(identity(row).id)
+                if (g !== current) {
+                  attempted.clear()
+                  selectChat(identity(row).id)
+                }
               }}
             >
               <Avatar name={g.name} src={g.avatar} />
@@ -393,11 +435,16 @@ export function LiveInbox() {
         <Thread
           key={
             chatId +
+            ':' +
+            (current.accounts[0].replyVia || '') +
             JSON.stringify(
-              current.rows.map((r) => [identity(r).id, state?.sources[r.site]?.tab]).sort(),
+              current.rows
+                .map((r) => [identity(r).id, state?.sources[r.site || 'whatsapp']?.tab])
+                .sort(),
             )
           }
           chat={current}
+          attempted={attempted}
           drafts={drafts}
           write={write}
         />

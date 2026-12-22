@@ -32,7 +32,11 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
         info: c.messages.length.toLocaleString() + ' messages',
       }))
     : people
-        .filter((c) => c.accounts.some((a) => normalized(a.name).includes(normalized(query))))
+        .filter(
+          (c) =>
+            normalized(c.name).includes(normalized(query)) ||
+            c.accounts.some((a) => normalized(a.name).includes(normalized(query))),
+        )
         .map((c) => ({
           name: c.name,
           id: c.id,

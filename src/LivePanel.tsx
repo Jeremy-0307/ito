@@ -71,7 +71,7 @@ export function LiveSources({ inbox = false, settings = false }) {
             : connected
               ? outdated
                 ? 'Update connector'
-                : 'Connector active · ' + time
+                : ['Connector active', live.state?.build, time].filter(Boolean).join(' · ')
               : live.paused
                 ? 'Waiting for Ito'
                 : live.offline

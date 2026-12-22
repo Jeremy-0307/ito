@@ -154,6 +154,7 @@ export function selectedThread(
     author?: string,
     cards: Element = node,
     cardOnly = false,
+    sent?: boolean,
   ) {
     if (
       node.closest('[hidden],[inert],[aria-hidden=true],[role=dialog],[contenteditable=true]') ||
@@ -181,9 +182,11 @@ export function selectedThread(
           })
         : undefined
     if (!body && !links.length && !image) return
-    const box = node.getBoundingClientRect(),
+    // A short reply can sit left of center inside a wide outgoing quote.
+    const bubble = site === 'whatsapp' ? node.closest('[data-pre-plain-text]') : null
+    const box = (bubble ?? node).getBoundingClientRect(),
       parent = container.getBoundingClientRect()
-    const outgoing = box.left - parent.left > parent.right - box.right
+    const outgoing = sent ?? box.left - parent.left > parent.right - box.right
     lines.push({
       text: body.slice(0, 10000),
       outgoing,
@@ -201,16 +204,39 @@ export function selectedThread(
       main.querySelector<HTMLElement>('[data-testid=conversation-info-header-chat-title-name]') ??
       main.querySelector<HTMLElement>('header span[title]')
     if (text(header) !== target.name) return null
-    for (const row of main.querySelectorAll<HTMLElement>(
-      '[data-testid=conversation-panel-messages] [role=row],.message-in,.message-out',
+    // A message can match both a row and a nested direction wrapper. Iterate
+    // its metadata node once and skip the quoted excerpt, not the reply.
+    for (const content of main.querySelectorAll<HTMLElement>(
+      ':is([data-testid=conversation-panel-messages] [role=row],.message-in,.message-out) [data-pre-plain-text]',
     )) {
-      const content = row.querySelector<HTMLElement>('[data-pre-plain-text]')
-      const body = content?.querySelector<HTMLElement>(
-        '[data-testid=selectable-text],span.selectable-text',
+      const row = content.closest<HTMLElement>('[role=row],.message-in,.message-out')!
+      const body = [
+        ...content.querySelectorAll<HTMLElement>(
+          '[data-testid=selectable-text],span.selectable-text',
+        ),
+      ].find(
+        (n) =>
+          n.closest('[data-pre-plain-text]') === content &&
+          !n.closest('[data-testid=quoted-message],[hidden],[aria-hidden=true],[inert]') &&
+          n.checkVisibility?.({ visibilityProperty: true }) !== false,
       )
-      if (!body || body.closest('[data-testid=quoted-message]')) continue
-      const meta = content?.getAttribute('data-pre-plain-text')?.match(/^\[([^\]]+)\]\s*(.*?):\s*$/)
-      append(body, main, meta?.[1] || text(row.querySelector('[data-testid=msg-meta]')), meta?.[2])
+      if (!body) continue
+      const meta = content.getAttribute('data-pre-plain-text')?.match(/^\[([^\]]+)\]\s*(.*?):\s*$/)
+      const sent =
+        content.closest('.message-out') || row.querySelector('[data-icon=tail-out]')
+          ? true
+          : content.closest('.message-in') || row.querySelector('[data-icon=tail-in]')
+            ? false
+            : undefined
+      append(
+        body,
+        main,
+        meta?.[1] || text(row.querySelector('[data-testid=msg-meta]')),
+        meta?.[2],
+        body,
+        false,
+        sent,
+      )
     }
   } else if (site === 'instagram') {
     if (origin !== 'https://www.instagram.com' || !/^\/direct\/t\/[\w-]+\/?$/.test(pathname))

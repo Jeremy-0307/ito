@@ -43,7 +43,7 @@ const source = [
 const wa = source[3]
 wa.document.body.insertAdjacentHTML(
   'beforeend',
-  '<div id="main"><div data-testid="conversation-info-header-chat-title-name">Contact</div><div data-testid="conversation-panel-messages"><div role="row"><div data-pre-plain-text="[10:45] Contact: "><span data-testid="selectable-text">WA body</span></div></div></div></div>',
+  '<div id="main"><div data-testid="conversation-info-header-chat-title-name">Contact</div><div data-testid="conversation-panel-messages"><div role="row"><div data-pre-plain-text="[10:45] Contact: "><div data-testid="quoted-message"><span class="selectable-text">Earlier</span></div><span data-testid="selectable-text">WA body</span></div></div></div></div>',
 )
 source.push(
   page(
@@ -97,6 +97,7 @@ for (const name of [
   'localStorage',
   'MutationObserver',
   'HTMLElement',
+  'FormData',
   'Node',
   'HTMLIFrameElement',
   'Element',
@@ -223,7 +224,7 @@ try {
     assert.equal(document.querySelectorAll('.bubble').length, 1)
     assert.equal(app.localStorage.getItem('ito.prefs.v1').includes(body), false)
   }
-  document.querySelector('.thread header button[aria-expanded]').click()
+  document.querySelector('.thread header button[aria-haspopup]').click()
   await wait(() => document.querySelector('.choices button'), 'display linked profile candidates')
   document.querySelector('.choices button:has(.brand[title=WhatsApp])').click()
   await wait(
@@ -238,7 +239,7 @@ try {
     [...document.querySelectorAll('.bubble > small .brand')].map((el) => el.title),
     ['WhatsApp', 'X'],
   )
-  document.querySelector('.thread header button[aria-expanded]').click()
+  document.querySelector('.thread header button[aria-haspopup]').click()
   const igChat = () =>
     [...document.querySelectorAll('.choices button')].find(
       (button) =>
@@ -273,7 +274,53 @@ try {
     'choose reply account',
   )
   assert.equal(document.querySelectorAll('.bubble').length, 3)
-  document.querySelector('.thread header button[aria-expanded]').click()
+  document.querySelector('.thread header button[aria-haspopup]').click()
+  const button = (name) =>
+    [...document.querySelectorAll('.account-picker button')].find((b) => b.textContent === name)
+  const submit = () => document.querySelector('.account-picker button[type=submit]').click()
+  const profile = () => JSON.parse(app.localStorage.getItem('ito.prefs.v1')).groups[0]
+  const openEditor = async () => {
+    document.querySelector('.thread header button[aria-haspopup]').click()
+    await wait(() => button('Edit profile'), 'show settings')
+  }
+  await wait(() => button('Edit profile'), 'open existing links')
+  button('Edit profile').click()
+  await wait(() => document.querySelector('input[name=alias]'), 'edit local name')
+  document.querySelector('input[name=alias]').value = 'Local name'
+  document.querySelector('select[name=replyVia]').value = 'instagram'
+  submit()
+  await wait(
+    () =>
+      document.querySelector('.thread h2')?.textContent === 'Local name' &&
+      document.querySelector('.destinations .brand')?.title === 'Instagram',
+    'preserve linked chats and change reply preference',
+  )
+  assert.equal(profile()[0].name, 'Contact')
+  await openEditor()
+  button('Add account').click()
+  const field = () => document.querySelector('.account-picker form input')
+  const fill = (value) => {
+    Object.getOwnPropertyDescriptor(app.HTMLInputElement.prototype, 'value').set.call(
+      field(),
+      value,
+    )
+    field().dispatchEvent(new app.Event('input', { bubbles: true }))
+  }
+  await wait(field, 'add a profile')
+  fill('https://www.instagram.com/first/')
+  submit()
+  await wait(() => profile()?.length === 4, 'save an extra link')
+  await openEditor()
+  document.querySelector('button[aria-label="Edit Instagram profile"]').click()
+  await wait(() => field()?.value === '@first', 'pre-fill only the profile to replace')
+  fill('@new.name')
+  submit()
+  await wait(() => profile()[3]?.name === '@new.name', 'update the existing link')
+  assert.equal(document.querySelectorAll('.bubble').length, 3)
+  await openEditor()
+  document.querySelector('button[aria-label="Unlink @new.name"]').click()
+  await wait(() => profile()?.length === 3, 'remove just the profile')
+  await openEditor()
   const unlinkIG = () => document.querySelector('.account-picker button[aria-label="Unlink IG"]')
   await wait(unlinkIG, 'remove Instagram from linked chats')
   unlinkIG().click()
@@ -281,7 +328,7 @@ try {
     () => rows().length === 2 && document.querySelectorAll('.bubble').length === 2,
     'keep the other two conversations merged',
   )
-  document.querySelector('.thread header button[aria-expanded]').click()
+  document.querySelector('.thread header button[aria-haspopup]').click()
   await wait(
     () => document.querySelector('.account-picker button[aria-label^=Unlink]'),
     'show unlink action',

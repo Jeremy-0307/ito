@@ -1085,23 +1085,42 @@ article .story:empty {
   color: var(--accent);
 }
 .account-picker {
-  flex: 1 0 100%;
   display: grid;
-  gap: 12px;
-  background: var(--canvas);
-  border-top: 1px solid var(--rule);
-  padding: 16px 0;
+  gap: 13px;
   min-width: 0;
-  max-height: 52dvh;
-  overflow: auto;
+}
+.account-picker .linked-account {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--rule);
+  gap: 9px;
+}
+.account-picker .linked-account .brand {
+  width: 28px;
+  color: var(--muted);
+}
+.account-picker .linked-account small {
+  font-size: 12px;
+}
+.account-picker select {
+  font: inherit;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--ink);
+  border-radius: 6px;
+}
+.account-picker [role='alert'] {
+  color: var(--danger);
 }
 .account-picker .choices {
-  max-height: 220px;
+  max-height: min(24dvh, 190px);
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .account-picker .choices button,
 .account-link {
-  padding: 12px;
+  padding: 10px;
   width: 100%;
   border-bottom: 1px solid var(--rule);
 }
@@ -1144,7 +1163,7 @@ article .story:empty {
   min-height: 0;
   min-width: 0;
   height: 100%;
-  padding: 0 clamp(18px, 2.7vw, 42px);
+  padding: 0 clamp(18px, 2.25vw, 34px);
 }
 .thread-welcome {
   align-items: center;
@@ -1159,35 +1178,35 @@ article .story:empty {
   color: var(--accent);
 }
 .thread header {
-  padding: 17px 0 13px;
-  gap: 15px;
+  padding: 11px 0;
+  gap: 11px;
   border-bottom: 1px solid var(--line);
-  --avatar: clamp(46px, 4.25vw, 66px);
+  --avatar: 40px;
 }
 .thread header h2 {
-  font-size: clamp(19px, 1.75vw, 26px);
+  font-size: 19px;
   font-weight: 600;
 }
 .thread header small {
   gap: 6px;
 }
 .thread header small .brand {
-  font-size: 14px;
+  font-size: 12px;
 }
 .conversation {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px 0;
+  padding: 10px 0;
   overscroll-behavior: contain;
 }
 .dateline {
   display: flex;
-  gap: 16px;
+  gap: 10px;
   align-items: center;
-  font-size: 14px;
+  font-size: 12px;
   color: var(--muted);
-  margin: 8px auto 20px;
+  margin: 8px auto 14px;
 }
 .dateline::before,
 .dateline::after {
@@ -1198,21 +1217,22 @@ article .story:empty {
 }
 .bubble {
   width: fit-content;
-  max-width: 76%;
-  margin: 12px 0;
+  max-width: min(76%, 66ch);
+  margin: 7px 0;
 }
 .bubble small {
-  font-size: clamp(13px, 1.04vw, 16px);
-  margin: 0 3px 7px;
-  gap: 12px;
+  font-size: 12px;
+  margin: 12px 3px 4px;
+  gap: 6px;
 }
 .bubble p {
   white-space: pre-wrap;
   background: var(--raised);
   color: var(--ink);
-  border-radius: 14px;
-  padding: 10px 16px;
-  font-size: clamp(16px, 1.22vw, 19px);
+  border-radius: 10px;
+  padding: 7px 12px;
+  line-height: 1.4;
+  font-size: 15px;
 }
 .sent {
   margin-left: auto;
@@ -1223,7 +1243,7 @@ article .story:empty {
 .sent p {
   background: #2d4e74;
   color: white;
-  border-radius: 14px;
+  border-radius: 10px;
 }
 .preview-note {
   border-top: 1px solid var(--rule);
@@ -1231,20 +1251,20 @@ article .story:empty {
   justify-content: space-between;
 }
 .compose {
-  padding: 14px 0 22px;
+  padding: 10px 0 15px;
 }
 .compose .row {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 9px;
   background: var(--raised);
-  padding: 9px 10px 9px 11px;
-  gap: 16px;
+  padding: 5px 8px;
+  gap: 10px;
 }
 .compose textarea {
-  font-size: clamp(16px, 1.22vw, 19px);
+  font-size: 15px;
   flex: 1;
   min-width: 0;
-  resize: vertical;
+  resize: none;
   field-sizing: content;
   max-height: 150px;
   border: 0;
@@ -1261,11 +1281,11 @@ article .story:empty {
   color: var(--accent);
   border-left: 1px solid var(--line);
   border-radius: 0;
-  width: 44px;
+  width: 38px;
 }
 .compose svg {
-  width: 21px;
-  height: 21px;
+  width: 18px;
+  height: 18px;
 }
 .compose small {
   display: block;
@@ -1353,9 +1373,6 @@ main {
 }
 dialog:has(.panel > .photo) {
   width: min(780px, 94vw);
-}
-.live-inbox .contact .brand {
-  font-size: 16px;
 }
 .contact .copy {
   overflow: hidden;
@@ -1479,32 +1496,49 @@ dialog:has(.post-viewer.youtube) {
   gap: 10px;
 }
 
+.live-inbox {
+  grid-template-columns: clamp(270px, 25vw, 370px) minmax(0, 1fr);
+}
+.live-inbox aside {
+  padding: 14px 12px;
+}
+.live-inbox aside > .row:first-child {
+  margin-bottom: 10px;
+  padding-left: 3px;
+}
+.live-inbox aside .find {
+  min-height: 36px;
+  font-size: 14px;
+}
 .live-inbox aside .contact {
-  --avatar: clamp(47px, 5vw, 78px);
-  padding: clamp(10px, 1vw, 15px);
-  gap: clamp(10px, 1.1vw, 17px);
+  --avatar: 46px;
+  padding: 10px;
+  gap: 11px;
+  border-radius: 8px;
 }
 .live-inbox .contact .name {
-  font-size: clamp(16px, 1.39vw, 21px);
+  font-size: 16px;
+}
+.live-inbox .contact .copy {
+  gap: 2px;
 }
 .live-inbox .contact .copy small {
-  font-size: clamp(14px, 1.15vw, 17px);
+  font-size: 13px;
+  gap: 7px;
+}
+.live-inbox .contact .row small {
+  font-size: 12px;
 }
 .live-inbox .contact .avatar,
 .thread header .avatar {
-  border-radius: 12px;
+  border-radius: 8px;
 }
-.live-inbox .contact[aria-current] {
-  background: var(--selected);
-}
-.live-inbox .thread .icon > svg,
+.live-inbox .contact .brand,
 .bubble small .brand {
-  width: 21px;
-  height: 21px;
-  font-size: 19px;
+  font-size: 14px;
 }
-.thread header .icon[aria-expanded='true'] {
-  color: var(--accent);
+.compose textarea::placeholder {
+  color: var(--muted);
 }
 .thread .compose .add-post {
   color: var(--muted);
@@ -1541,9 +1575,6 @@ dialog:has(.post-viewer.youtube) {
   overflow: hidden;
 }
 @media (max-width: 680px) {
-  .live-inbox aside .contact {
-    --avatar: 52px;
-  }
   .thread .compose {
     padding: 8px 0;
   }

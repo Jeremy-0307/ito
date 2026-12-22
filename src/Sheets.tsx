@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Image, Maximize2, X } from 'lucide-react'
 import { embedFor, postFromUrl } from './embeds'
 import { PostViewer } from './PostViewer'
-import { LinkByName } from './LinkAccounts'
+import { AccountPicker, LinkByName } from './LinkAccounts'
 import { Balance, SourceFilter, Original, EntryActions, postTitle } from './Feed'
 import { LiveSources, Shortcuts } from './LivePanel'
 import { Action, Photo, Brand } from './ui'
@@ -226,6 +226,7 @@ function Snapshot() {
 
 export function Sheets({ sheet }: { sheet: Sheet }) {
   const { live, prefs, update, open, commit, notify } = useApp()
+  const profile = typeof sheet !== 'string' && 'accounts' in sheet
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
@@ -235,7 +236,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
   return (
     <dialog
       ref={ref}
-      aria-label={typeof sheet === 'string' ? sheet : 'Post details'}
+      aria-label={typeof sheet === 'string' ? sheet : profile ? 'Linked accounts' : 'Post details'}
       onCancel={() => open(null)}
       onClick={(e) => {
         if (e.target === ref.current) open(null)
@@ -328,7 +329,8 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
             {live && <LiveSources />}
           </>
         )}
-        {typeof sheet !== 'string' && <Details item={sheet} />}
+        {typeof sheet !== 'string' &&
+          (profile ? <AccountPicker {...sheet} /> : <Details item={sheet} />)}
       </div>
     </dialog>
   )
