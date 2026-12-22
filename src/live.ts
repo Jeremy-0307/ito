@@ -36,6 +36,7 @@ export type LiveState = {
   chats: ChatRow[]
   checked: number
   version?: number
+  build?: string
 }
 
 export function matches(site: Platform, input: string, inbox = false) {
@@ -138,7 +139,15 @@ export async function openSource(
   if (chat) {
     if (!inbox || site === 'youtube') return false
     const tab = await checkedTab(site, chat, windowId)
-    if (!tab || !(await selectChat(site, chat))) return false
+    if (!tab) return false
+    // The user may have navigated away since the last refresh. Only focus the
+    // exact verified conversation, even if another tab for this site exists.
+    const [current] = await chrome.scripting.executeScript({
+      target: { tabId: chat.tab },
+      func: selectedThread,
+      args: [site, { name: chat.name, path: chat.path }],
+    })
+    if (!Array.isArray(current?.result)) return false
     await focus(tab)
     return true
   }
@@ -204,6 +213,7 @@ export async function collect(inbox: boolean, windowId?: number): Promise<LiveSt
   const rows = await Promise.all(sites.map((s) => scan(s, inbox, windowId)))
   return {
     version: 4,
+    build: '0.4.1',
     checked: Date.now(),
     library: toLibrary(rows.flatMap((r) => r.posts)),
     chats: rows.flatMap((r) => r.chats),

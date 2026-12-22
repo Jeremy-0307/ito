@@ -75,16 +75,28 @@ export function showChat(name: string): boolean {
       continue
     if (label.title !== name) continue
     if (target) return false
-    const action = row.querySelector<HTMLElement>(
-      ':scope > div[role="gridcell"][tabindex="0"] > div[tabindex="-1"]',
-    )
+    const action = label.closest<HTMLElement>('[role=gridcell] > div[tabindex]')
     if (!action || !action.contains(label)) return false
-    target = action
+    target = label
   }
   if (!target) return false
-  // WhatsApp versions differ on whether the row handles press or click.
-  target.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, button: 0 }))
-  target.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, button: 0 }))
+  if (target.closest('[aria-selected=true]')) return true
+  // Dispatch at the visible title inside the interactive cell. Events on
+  // its outer keyboard wrapper never reach the service's inner controls.
+  const boundsOfTitle = target.getBoundingClientRect()
+  const coords = {
+    clientX: boundsOfTitle.left + boundsOfTitle.width / 2,
+    clientY: boundsOfTitle.top + boundsOfTitle.height / 2,
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+  }
+  const pointer = { ...coords, pointerId: 1, pointerType: 'mouse', isPrimary: true }
+  if (window.PointerEvent)
+    target.dispatchEvent(new window.PointerEvent('pointerdown', { ...pointer, buttons: 1 }))
+  target.dispatchEvent(new window.MouseEvent('mousedown', { ...coords, buttons: 1 }))
+  if (window.PointerEvent) target.dispatchEvent(new window.PointerEvent('pointerup', pointer))
+  target.dispatchEvent(new window.MouseEvent('mouseup', coords))
   target.click()
   return true
 }

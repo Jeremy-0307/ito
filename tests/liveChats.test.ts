@@ -109,3 +109,15 @@ test('neither reads nor clicks outside the WhatsApp Web origin', (t) => {
   assert.deepEqual(readLiveChats(), [])
   assert.equal(showChat('A'), false)
 })
+
+test('the selected WhatsApp row can have tabindex zero and a nested clickable cell', (t) => {
+  const { pane } = setup(t)
+  pane.innerHTML = row('A').replace('tabindex="-1"', 'tabindex="0" aria-selected="true"')
+  const clicked = t.mock.fn()
+  pane.querySelector('span[dir=auto]')!.addEventListener('click', clicked)
+  assert.equal(showChat('A'), true)
+  assert.equal(clicked.mock.callCount(), 0)
+  pane.querySelector('[aria-selected]')!.setAttribute('aria-selected', 'false')
+  assert.equal(showChat('A'), true)
+  assert.equal(clicked.mock.callCount(), 1)
+})

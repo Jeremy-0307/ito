@@ -72,19 +72,14 @@ export function LiveSources({ inbox = false, settings = false }) {
               ? outdated
                 ? 'Update connector'
                 : 'Connector active · ' + time
-              : live.offline
-                ? 'Connector offline'
-                : 'Checking tabs…'}
+              : live.paused
+                ? 'Waiting for Ito'
+                : live.offline
+                  ? 'Connector offline'
+                  : 'Checking tabs…'}
         </small>
         <span className="grow" />
-        <Action
-          label="Check tabs now"
-          onClick={() => {
-            live.refresh()
-            if (live.offline)
-              notify('Automatic refresh needs Ito Connector. Reload Ito after installation.')
-          }}
-        >
+        <Action label="Check tabs now" onClick={live.refresh}>
           <RefreshCw />
         </Action>
       </div>
@@ -150,7 +145,8 @@ export function LiveSources({ inbox = false, settings = false }) {
               ? 'This copy lasts until you reload. Enable Ito Connector for live updates.'
               : 'Open a service here to sign in. Ito needs its Chrome connector to read these tabs.'}
       </small>
-      {(!connected || outdated) && (
+      {live.issue && <small role="status">{live.issue}</small>}
+      {(!connected || outdated) && !live.paused && (
         <details>
           <summary>Set up Ito Connector</summary>
           <p>
@@ -206,15 +202,17 @@ export function ConnectionStatus() {
       <button className="quiet" onClick={() => open('accounts')}>
         {live.snapshot
           ? 'Snapshot · Connect accounts'
-          : live.offline
-            ? 'Connect accounts'
-            : !live.state
-              ? 'Checking tabs…'
-              : live.state.version !== 4
-                ? 'Update connector'
-                : count
-                  ? count + ' live · Accounts'
-                  : 'Connect accounts'}
+          : live.paused
+            ? 'Waiting for Ito'
+            : live.offline
+              ? 'Connect accounts'
+              : !live.state
+                ? 'Checking tabs…'
+                : live.state.version !== 4
+                  ? 'Update connector'
+                  : count
+                    ? count + ' live · Accounts'
+                    : 'Connect accounts'}
       </button>
       <span className="grow" />
       <Action

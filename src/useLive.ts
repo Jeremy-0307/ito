@@ -1,17 +1,24 @@
-import { useCallback, useEffect, useState, useMemo } from 'react'
+import { useCallback, useEffect, useEffectEvent, useState, useMemo } from 'react'
 import { identity, type Identity } from './people'
 import type { LiveState } from './live'
-import { personal, scanLocal } from './personal'
+import { ConnectorRefusal, personal, scanLocal } from './personal'
 import { parseSnapshot } from './snapshot'
 
-export function useLive(inbox: boolean) {
+// Chrome can keep the original document URL as the external message sender
+// after a hash-only navigation. Reopen the requested document once on refusal.
+const loadedInbox = location.hash === '#messages'
+export function useLive(inbox: boolean, chatId = '') {
   const [contacts, remember] = useState<Identity[]>([])
   const [feed, keep] = useState<LiveState['library']>()
   const [state, setState] = useState<LiveState>()
   const [snapshot, setSnapshot] = useState<ReturnType<typeof parseSnapshot>>()
-  const [offline, setOffline] = useState(false)
+  const [issue, setIssue] = useState<Error>()
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision((n) => n + 1), [])
+  const reopen = useEffectEvent(() => {
+    if (inbox && chatId) window.sessionStorage.setItem('ito.pendingChat', chatId)
+    location.reload()
+  })
   useEffect(() => {
     if (!personal) return
     let active = true
@@ -25,13 +32,23 @@ export function useLive(inbox: boolean) {
         return
       }
       let next: LiveState | undefined
+      let problem: Error | undefined
       try {
         next = await scanLocal(inbox)
-      } catch {
-        // Keep imports usable without a connector.
+      } catch (error) {
+        problem = error instanceof Error ? error : Error('Could not check Chrome tabs.')
       }
       if (!active || ticket !== generation || document.hidden) return
-      setOffline(!next)
+      if (
+        !snapshot &&
+        inbox !== loadedInbox &&
+        problem instanceof ConnectorRefusal &&
+        (location.hash === '#messages') === inbox
+      ) {
+        reopen()
+        return
+      }
+      setIssue(problem)
       setState(next)
       if (inbox) remember((next?.chats ?? []).map(identity))
       else keep(next?.library)
@@ -47,7 +64,7 @@ export function useLive(inbox: boolean) {
       window.removeEventListener('focus', sync)
       document.removeEventListener('visibilitychange', sync)
     }
-  }, [inbox, revision])
+  }, [inbox, revision, snapshot])
   const known = useMemo(
     () => (snapshot ? snapshot.inbox.chats.map(identity) : contacts),
     [snapshot, contacts],
@@ -63,7 +80,9 @@ export function useLive(inbox: boolean) {
 
         refresh,
         personal,
-        offline,
+        offline: !!issue,
+        issue: issue?.message,
+        paused: issue instanceof ConnectorRefusal,
         snapshot: !!backup,
         load: (text: string) => setSnapshot(parseSnapshot(text)),
         clear: () => {

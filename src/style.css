@@ -1357,3 +1357,42 @@ dialog:has(.panel > .photo) {
 .contact .copy {
   overflow: hidden;
 }
+.destinations {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.destinations button {
+  padding: 7px;
+  border-radius: 7px;
+}
+.destinations button[aria-pressed='true'] {
+  background: var(--selected);
+}
+.destinations button[aria-pressed='true'] .brand {
+  color: var(--accent);
+}
+.thread-issue {
+  padding: 8px 0;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.thread-issue small {
+  flex: 1;
+}
+.bubble.preview p {
+  background: transparent;
+  border: 1px solid var(--line);
+}
+@media (max-width: 680px) {
+  .compose .row {
+    gap: 5px;
+  }
+  .destinations button {
+    padding: 5px;
+  }
+  .destinations svg {
+    width: 17px;
+    height: 17px;
+  }
+}

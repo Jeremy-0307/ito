@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { collect, matches, openSource, addresses } from '../src/live.ts'
-import { showChat } from '../src/liveChats.ts'
+import { selectedThread } from '../src/direct.ts'
 import { mixPosts, defaultWeights, sources } from '../src/balance.ts'
 
 test('the extension has only the four source origins, with no global scripts, cookies or broad tab access', () => {
@@ -58,13 +58,13 @@ test('scans isolate the inbox, remove stale posts, and group authors by service'
       }: {
         target: { tabId: number }
         func: unknown
-        args?: string[]
+        args?: unknown[]
       }) => {
         calls.push(tabId)
         if (tabId === 4) {
-          if (func === showChat) {
-            assert.deepEqual(args, ['A'])
-            return [{ result: true }]
+          if (func === selectedThread) {
+            assert.equal(args?.[0], 'whatsapp')
+            return [{ result: (args[1] as { name: string }).name === 'A' ? [] : null }]
           }
           return [{ result: [{ name: 'A', time: '10:20', preview: 'B', unread: false }] }]
         }
@@ -110,5 +110,7 @@ test('scans isolate the inbox, remove stale posts, and group authors by service'
   assert.equal(await openSource('whatsapp', { name: 'A', tab: 4 }), true)
   assert.deepEqual(selected, [4])
   assert.equal(await openSource('whatsapp', { name: 'A', tab: 2 }), false)
-  assert.deepEqual(calls, [4, 1, 4])
+  assert.equal(await openSource('whatsapp', { name: 'B', tab: 4 }), false)
+  assert.deepEqual(selected, [4])
+  assert.deepEqual(calls, [4, 1, 4, 4])
 })

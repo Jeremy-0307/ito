@@ -15,12 +15,21 @@ export function LinkAccounts({
   const { people, prefs, update, notify } = useApp()
   const [editing, setEditing] = useState(false)
   const [query, setQuery] = useState('')
+  const canJoin = (p: Person) =>
+    !p.accounts.some(
+      (candidate) =>
+        candidate.dm &&
+        person.accounts.some((current) => current.dm && current.site === candidate.site),
+    )
   const choices = editing
-    ? people.filter(
-        (p) =>
-          p.id !== person.id &&
-          p.accounts.some((a) => normalized(a.name + ' ' + a.site).includes(normalized(query))),
-      )
+    ? people
+        .filter(
+          (p) =>
+            p.id !== person.id &&
+            canJoin(p) &&
+            p.accounts.some((a) => normalized(a.name + ' ' + a.site).includes(normalized(query))),
+        )
+        .sort((a, b) => Number(b.dm ?? false) - Number(a.dm ?? false))
     : []
   function associate(other: Identity) {
     update({ groups: groupAccounts(prefs.groups, person.accounts[0], other) })
@@ -58,7 +67,8 @@ export function LinkAccounts({
             </div>
           ))}
           <small>
-            Choose another profile or chat for this person. Linked names stay in this browser.
+            Link one chat per service to merge messages here. Opening the timeline can mark all
+            linked chats read. Linked names stay in this browser.
           </small>
           <Find hint="Search accounts and chats" focus value={query} change={setQuery} />
           <div className="choices">

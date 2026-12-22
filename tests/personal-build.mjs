@@ -42,6 +42,10 @@ globalThis.chrome = {
   runtime: {
     sendMessage(id, data, respond) {
       calls.push(data)
+      if (data.action === 'refresh-thread') {
+        respond({ ok: true, value: null })
+        return
+      }
       if (data.action === 'thread') {
         respond({ ok: true, value: [{ text: 'Thread loaded', outgoing: true }] })
         return

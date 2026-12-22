@@ -25,7 +25,9 @@ Live posts mix with saved items without replacing imports. Matching video URLs a
 
 Selecting a conversation opens that row in its service and can mark the chat read. Ito checks the selected name or thread path before displaying up to 100 loaded text messages. Media, voice notes and older history remain in the source. The reply control copies a draft to your system clipboard and opens the source conversation. Paste, review and send there.
 
-Use Link accounts on a profile or chat to group identities in this browser. Visit the inbox to add visible contacts to the picker. Use the unlink icon to separate them. Each linked chat keeps its own thread and reply destination. Matching display names across services are never enough to link people automatically.
+Use Link accounts on a profile or chat to group identities in this browser. Visit the inbox to add visible contacts to the picker. Use the unlink icon to separate them. A linked person appears once in the inbox, with one timeline across their visible chats. Each message shows its source. Ito uses available local timestamps and preserves the order of each service when times are missing. Choose the reply service beside the draft. Switching services preserves a separate draft for each while the thread stays open.
+
+You can link one chat per service for each person. Opening the timeline can mark all of its loaded conversations read. Equal names never link people automatically. Unlinking splits the chats back into separate rows.
 
 ### Snapshots
 

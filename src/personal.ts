@@ -4,14 +4,47 @@ import type { LiveState, Platform } from './live'
 
 export const personal = import.meta.env.PROD && location.origin === 'http://127.0.0.1:4197'
 
+export class ConnectorRefusal extends Error {
+  constructor() {
+    super('Ito is waiting for the active tab. Switch to Ito in your regular Chrome window.')
+  }
+}
+
 function requestConnector<T>(request: object): Promise<T> {
   return new Promise((resolve, reject) => {
-    if (!personal || !globalThis.chrome?.runtime?.sendMessage) return reject(Error('No connector'))
-    const timeout = window.setTimeout(() => reject(Error('Connector timeout')), 8000)
+    if (!personal || !globalThis.chrome?.runtime?.sendMessage)
+      return reject(
+        Error(
+          'This page has no Chrome messaging access. Enable Ito Connector in this profile, then reload Ito.',
+        ),
+      )
+    const timeout = window.setTimeout(
+      () =>
+        reject(
+          Error('Ito Connector did not respond within eight seconds. Retry with Ito in front.'),
+        ),
+      8000,
+    )
     chrome.runtime.sendMessage(connectorId, request, (reply) => {
       window.clearTimeout(timeout)
-      if (chrome.runtime.lastError || reply?.ok !== true)
-        return reject(Error('Connector unavailable'))
+      const issue = chrome.runtime.lastError
+      if (issue) {
+        const missing = /receiving end does not exist/i.test(issue.message ?? '')
+        return reject(
+          Error(
+            missing
+              ? 'Chrome could not find Ito Connector in this profile. Check that the enabled extension is Ito Connector.'
+              : 'Chrome closed the connection before Ito received a reply. Reload the connector and retry.',
+          ),
+        )
+      }
+      if (reply?.ok !== true && reply?.ok !== false)
+        return reject(
+          Error(
+            'Chrome returned no response from Ito Connector. Check that the extension is enabled.',
+          ),
+        )
+      if (reply.ok !== true) return reject(new ConnectorRefusal())
       resolve(reply.value)
     })
   })

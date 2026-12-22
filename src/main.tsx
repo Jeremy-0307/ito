@@ -32,7 +32,11 @@ function getPrefs(): Preferences {
   }
 }
 function Router() {
-  const [chatId, selectChat] = useState('')
+  const [chatId, selectChat] = useState(() => {
+    const requested = window.sessionStorage.getItem('ito.pendingChat')
+    window.sessionStorage.removeItem('ito.pendingChat')
+    return location.hash === '#messages' && requested ? requested : ''
+  })
   const [route, navigate] = useState(location.hash)
   const [stored, setLibrary] = useState<Library>(empty)
   const [prefs, setPrefs] = useState(getPrefs)
@@ -70,7 +74,7 @@ function Router() {
   const [path, id] = route.slice(1).split('/')
   const page = pages.find(([name]) => name === path)?.[0] || 'feed'
   const inbox = page === 'messages' && id !== 'archive'
-  const live = useLive(inbox)
+  const live = useLive(inbox, chatId)
   const fresh = live?.feed ?? live?.state?.library
   const library = useMemo(() => combinedLibrary(stored, fresh), [stored, fresh])
   let selected = ''

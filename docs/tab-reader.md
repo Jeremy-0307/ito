@@ -16,13 +16,13 @@ The optional connector lets the [localhost web app](../README.md) refresh from n
 | YouTube | [Watch Later](https://www.youtube.com/playlist?list=WL) |
 | WhatsApp | [Visible chat list](https://web.whatsapp.com/) |
 
-The connector selects the most recently accessed eligible tab per source. The feed and inbox use separate tabs. Individual posts and video watch pages are excluded. The reader never scrolls, reloads or automatically focuses source pages. Visit a source to load more. If a page layout changes, the reader may return no results.
+The connector selects the most recently accessed eligible tab per source. Chrome may associate its external messages with the page URL at initial load. When it rejects a switch between the inbox and the feed, Ito reloads the destination once to establish the correct route. The feed and inbox use separate tabs. Individual posts and video watch pages are excluded. The reader never scrolls, reloads or automatically focuses source pages. Visit a source to load more. If a page layout changes, the reader may return no results.
 
 ## Privacy and scope
 
 The extension requests scripting access and host permissions for the four listed sites. The service worker accepts messages only from the active, top-level Ito page at `http://127.0.0.1:4197/` in a regular Chrome window. Use this port only for the trusted Ito build. Chrome's manifest match pattern covers the loopback host. The worker also checks the exact port, page and requested action. It does not grant access to development on port 5173.
 
-Feed requests read up to 50 loaded posts per source. Inbox requests read visible names, timestamps, unread state and short first-line previews. A click on a conversation can mark it read. The connector selects a matching visible row and checks the active WhatsApp or Instagram header, or the X chat path and label. It returns up to 100 rendered text messages and checks again while the conversation is open. Hidden tabs stop polling. Names can change and duplicate names can prevent matching. When unsure, check the original service. Ito estimates message direction from bubble alignment. It does not load full historical threads or attachments.
+Feed requests read up to 50 loaded posts per source. Inbox requests read visible names, timestamps, unread state and short first-line previews. Opening a merged timeline can mark each linked conversation read. The connector selects a matching visible row and checks the active WhatsApp or Instagram header, or the X chat path and label. It returns up to 100 rendered text messages and checks again while the conversation is open. Hidden tabs stop polling. Names can change and duplicate names can prevent matching. When unsure, check the original service. Ito estimates message direction from bubble alignment. It does not load full historical threads or attachments.
 
 The reply control copies the draft to the system clipboard and opens the matching chat for review. The user pastes and sends in the original service. The connector has no send command.
 

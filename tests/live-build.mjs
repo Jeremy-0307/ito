@@ -188,7 +188,7 @@ try {
   await wait(() => app.localStorage.getItem('ito.prefs.v1')?.includes('Caption'), 'save bookmark')
   app.location.hash = '#messages'
   await wait(
-    () => document.querySelector('.live-inbox .contact')?.textContent.includes('Private'),
+    () => document.querySelector('.live-inbox aside')?.textContent.includes('Private'),
     'show chat',
   )
   assert.deepEqual(calls.slice(-3), [3, 4, 5])
@@ -196,17 +196,62 @@ try {
 
   assert.equal(rows().length, 3)
   for (const [idx, body] of ['WA body', 'IG body', 'X body'].entries()) {
-    rows()[idx].click()
+    rows()
+      .find((e) => e.querySelector('.brand').title === ['WhatsApp', 'Instagram', 'X'][idx])
+      .click()
     await wait(() => document.querySelector('.bubble p')?.textContent === body, 'select ' + body)
     assert.equal(document.querySelectorAll('.bubble').length, 1)
     assert.equal(app.localStorage.getItem('ito.prefs.v1').includes(body), false)
   }
   document.querySelector('.thread header button[aria-expanded]').click()
   await wait(() => document.querySelector('.choices button'), 'display linked profile candidates')
-  document.querySelector('.choices button').click()
+  document.querySelector('.choices button:has(.brand[title=WhatsApp])').click()
   await wait(
     () => JSON.parse(app.localStorage.getItem('ito.prefs.v1')).groups[0]?.length === 2,
     'link contacts',
+  )
+  await wait(
+    () => rows().length === 2 && document.querySelectorAll('.bubble:not(.preview)').length === 2,
+    'merge conversations',
+  )
+  assert.deepEqual(
+    [...document.querySelectorAll('.bubble .brand')].map((el) => el.title),
+    ['WhatsApp', 'X'],
+  )
+  document.querySelector('.thread header button[aria-expanded]').click()
+  const igChat = () =>
+    [...document.querySelectorAll('.choices button')].find(
+      (button) =>
+        button.querySelector('.brand')?.title === 'Instagram' &&
+        button.querySelector('small')?.textContent === 'Chat',
+    )
+  await wait(igChat, 'display Instagram chat')
+  igChat().click()
+  await wait(
+    () => rows().length === 1 && document.querySelectorAll('.bubble:not(.preview)').length === 3,
+    'merge all three inboxes',
+  )
+  assert.deepEqual([...document.querySelectorAll('.bubble .brand')].map((el) => el.title).sort(), [
+    'Instagram',
+    'WhatsApp',
+    'X',
+  ])
+  assert.equal(document.querySelectorAll('.destinations button').length, 3)
+  document.querySelector('button[aria-label="Reply via WhatsApp Web"]').click()
+  await wait(
+    () =>
+      document.querySelector('.destinations button[aria-pressed=true] .brand')?.title ===
+      'WhatsApp',
+    'choose reply account',
+  )
+  assert.equal(document.querySelectorAll('.bubble').length, 3)
+  document.querySelector('.thread header button[aria-expanded]').click()
+  const unlinkIG = () => document.querySelector('.account-picker button[aria-label="Unlink IG"]')
+  await wait(unlinkIG, 'remove Instagram from linked chats')
+  unlinkIG().click()
+  await wait(
+    () => rows().length === 2 && document.querySelectorAll('.bubble').length === 2,
+    'keep the other two conversations merged',
   )
   document.querySelector('.thread header button[aria-expanded]').click()
   await wait(
@@ -217,6 +262,10 @@ try {
   await wait(
     () => !JSON.parse(app.localStorage.getItem('ito.prefs.v1')).groups.length,
     'unlink accounts',
+  )
+  await wait(
+    () => rows().length === 3 && document.querySelectorAll('.bubble').length === 1,
+    'split conversations',
   )
   assert.equal(document.querySelector('article'), null)
   assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('Private'), false)
