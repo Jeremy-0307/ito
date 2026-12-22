@@ -1,12 +1,11 @@
-import { useState } from 'react'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
-import { addresses, timelines, type Platform } from './live'
-import { openLocal } from './personal'
+import { addresses, inboxes, messengers, timelines, type Platform } from './live'
+import { openLocal, prepareLocal } from './personal'
 import { useApp } from './state'
-import { normalized } from './data'
-import { Action, Avatar, Brand, Find } from './ui'
 
-const labels = {
+import { Action, Brand } from './ui'
+
+export const labels = {
   instagram: 'Instagram',
   x: 'Twitter (X)',
   youtube: 'Watch Later',
@@ -41,14 +40,19 @@ export function Shortcuts() {
 export function LiveSources({ inbox = false, settings = false }) {
   const { live, open, notify } = useApp()
   if (!live) return null
-  const sites: readonly Platform[] = inbox ? ['whatsapp'] : timelines
+  const sites: readonly Platform[] = inbox ? messengers : timelines
   const updated = live.state?.checked
   const time =
     updated && new Date(updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   const connected = !live.offline && !!updated && !live.snapshot
+  const outdated = connected && live.state?.version !== 4
   async function select(site: Platform) {
-    if (!connected) {
-      window.open(addresses[site], '_blank', 'noopener,noreferrer')
+    if (!connected || outdated) {
+      window.open(
+        inbox && site !== 'youtube' ? inboxes[site] : addresses[site],
+        '_blank',
+        'noopener,noreferrer',
+      )
       return
     }
     try {
@@ -65,7 +69,9 @@ export function LiveSources({ inbox = false, settings = false }) {
           {live.snapshot
             ? 'Snapshot · ' + time
             : connected
-              ? 'Live · ' + time
+              ? outdated
+                ? 'Update connector'
+                : 'Connector active · ' + time
               : live.offline
                 ? 'Connector offline'
                 : 'Checking tabs…'}
@@ -82,6 +88,22 @@ export function LiveSources({ inbox = false, settings = false }) {
           <RefreshCw />
         </Action>
       </div>
+      {connected && !outdated && sites.some((s) => live.state?.sources[s]?.status === 'closed') && (
+        <button
+          className="primary"
+          onClick={async () => {
+            try {
+              await prepareLocal(inbox)
+              live.refresh()
+              notify('Opened missing tabs in this window')
+            } catch {
+              notify('Could not open all tabs. Check Chrome permissions.')
+            }
+          }}
+        >
+          {inbox ? 'Open missing inboxes' : 'Open missing feeds'}
+        </button>
+      )}
       {sites.map((site) => {
         const status = live.state?.sources[site]
         return (
@@ -93,6 +115,7 @@ export function LiveSources({ inbox = false, settings = false }) {
           >
             <Brand source={site} />
             {labels[site]}
+            {inbox && site !== 'whatsapp' ? ' messages' : ''}
             <span className="grow" />
             <small className={'source-' + status?.status}>
               {status?.status === 'ready'
@@ -110,21 +133,33 @@ export function LiveSources({ inbox = false, settings = false }) {
       {!inbox && (
         <a className="row source-row" href="#messages">
           <Brand source="whatsapp" />
-          WhatsApp
+          Connect messaging apps
           <span className="grow" />
           <small>Inbox</small>
           <ArrowUpRight />
         </a>
       )}
       <small>
-        {connected
-          ? inbox
-            ? 'Open a chat in WhatsApp to read or reply.'
-            : 'Keep the source tabs open in this window. Ito checks every 15 seconds.'
-          : live.snapshot
-            ? 'This copy lasts until you reload. Enable Ito Connector for live updates.'
-            : 'Use Ito Connector for updates from this Chrome window.'}
+        {outdated
+          ? 'Reload Ito Connector in Chrome and refresh Ito.'
+          : connected
+            ? inbox
+              ? 'Select a chat to read its loaded text here. This can mark it read.'
+              : 'Keep the source tabs open in this window. Ito checks every 15 seconds.'
+            : live.snapshot
+              ? 'This copy lasts until you reload. Enable Ito Connector for live updates.'
+              : 'Open a service here to sign in. Ito needs its Chrome connector to read these tabs.'}
       </small>
+      {(!connected || outdated) && (
+        <details>
+          <summary>Set up Ito Connector</summary>
+          <p>
+            In Chrome, go to chrome://extensions. Turn on Developer mode and load the unpacked
+            connector folder, or reload its card after an update. Then refresh Ito. Keep the source
+            tabs in this window.
+          </p>
+        </details>
+      )}
       {live.personal && settings && !connected && (
         <div className="row">
           <button className="quiet" onClick={() => open('snapshot')}>
@@ -162,59 +197,35 @@ export function LiveEmpty() {
   )
 }
 
-export function LiveInbox() {
-  const { live, notify, stored, open: openSheet } = useApp()
-  const [query, setQuery] = useState('')
-  const state = live?.state
-  const tab = state?.sources.whatsapp?.tab
-  const rows = state?.chats ?? []
-  const filtered = rows.filter((c) =>
-    normalized(c.name + ' ' + c.preview).includes(normalized(query)),
-  )
-  async function open(name: string) {
-    if (tab === undefined) {
-      window.open(addresses.whatsapp, '_blank', 'noopener,noreferrer')
-      return
-    }
-    try {
-      const opened = await openLocal('whatsapp', { name, tab })
-      if (!opened) notify('Choose the conversation in WhatsApp. The list changed or names match.')
-    } catch {
-      notify('Open WhatsApp Web and check access again.')
-    }
-  }
+export function ConnectionStatus() {
+  const { live, open } = useApp()
+  if (!live) return null
+  const count = Object.values(live.state?.sources ?? {}).filter((s) => s?.status === 'ready').length
   return (
-    <div className="live-inbox">
-      <LiveSources inbox />
-      {live?.personal && (
-        <div className="row archives">
-          {stored.chats.length > 0 && (
-            <a className="quiet" href="#messages/archive">
-              Saved chats
-            </a>
-          )}
-          <button className="quiet" onClick={() => openSheet('chat')}>
-            Import conversation
-          </button>
-        </div>
-      )}
-      {rows.length > 0 && <Find hint="Search visible chats" value={query} change={setQuery} />}
-      {filtered.map(({ name, time, preview, unread }, index) => (
-        <button key={name + index} className="row contact" onClick={() => void open(name)}>
-          <Avatar name={name} />
-          <span className="copy">
-            <span className="row">
-              <span className="name">{name}</span>
-              <span className="grow" />
-              <small>{time}</small>
-            </span>
-            <small>{preview}</small>
-          </span>
-          {live?.snapshot && <ArrowUpRight />}
-          {unread && <span className="unread" aria-label="Unread" role="img" />}
-        </button>
-      ))}
-      {rows.length > 0 && !filtered.length && <p className="empty">No matching chats.</p>}
+    <div className="row connection-status">
+      <button className="quiet" onClick={() => open('accounts')}>
+        {live.snapshot
+          ? 'Snapshot · Connect accounts'
+          : live.offline
+            ? 'Connect accounts'
+            : !live.state
+              ? 'Checking tabs…'
+              : live.state.version !== 4
+                ? 'Update connector'
+                : count
+                  ? count + ' live · Accounts'
+                  : 'Connect accounts'}
+      </button>
+      <span className="grow" />
+      <Action
+        label="Check tabs now"
+        onClick={() => {
+          live.refresh()
+          if (live.offline) open('accounts')
+        }}
+      >
+        <RefreshCw />
+      </Action>
     </div>
   )
 }

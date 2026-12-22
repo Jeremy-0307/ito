@@ -2,6 +2,7 @@
 // Keep both functions self-contained, and limit lookups to the visible chat list.
 export function readLiveChats(): Array<{
   name: string
+  avatar?: string
   preview: string
   time: string
   unread: boolean
@@ -41,7 +42,9 @@ export function readLiveChats(): Array<{
     // without splitting a surrogate pair at the cutoff.
     const snippet = preview && preview !== name && visible(preview) ? preview.title : ''
     const firstLine = snippet.slice(0, 240).split(/[\r\n\u2028\u2029]/, 1)[0]
+    const avatar = row.querySelector('img')?.src
     chats.push({
+      ...(avatar && /^https:\/\/[\w.-]+\.cdn\.whatsapp\.net\//.test(avatar) ? { avatar } : {}),
       name: name.title,
       preview: firstLine.replace(/[\uD800-\uDBFF]$/, '').trim(),
       time,
@@ -79,6 +82,9 @@ export function showChat(name: string): boolean {
     target = action
   }
   if (!target) return false
+  // WhatsApp versions differ on whether the row handles press or click.
+  target.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, button: 0 }))
+  target.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, button: 0 }))
   target.click()
   return true
 }

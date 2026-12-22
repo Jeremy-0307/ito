@@ -4,6 +4,24 @@ type Post = Parameters<typeof toLibrary>[0][number]
 type Site = (typeof timelines)[number]
 const clean = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '')
 
+function media(raw: unknown, site: Site, avatar = false) {
+  if (typeof raw !== 'string' || raw.length > 8192 || !URL.canParse(raw)) return
+  const url = new URL(raw)
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return
+  if (site === 'instagram' && /\.(?:cdninstagram\.com|fbcdn\.net)$/.test(url.hostname))
+    return url.href
+  if (
+    site === 'x' &&
+    url.hostname === 'pbs.twimg.com' &&
+    (avatar
+      ? url.pathname.startsWith('/profile_images/')
+      : /^\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(
+          url.pathname,
+        ))
+  )
+    return url.href
+}
+
 function post(site: Site, row: Record<string, unknown>): Post | undefined {
   if (!row || row.source !== site || typeof row.url !== 'string' || !URL.canParse(row.url)) return
   const url = new URL(row.url)
@@ -23,19 +41,16 @@ function post(site: Site, row: Record<string, unknown>): Post | undefined {
   )
     return
   const item: Post = { source: site, url: url.origin + url.pathname, title, author }
-  if (typeof row.image === 'string' && row.image.length < 8192 && URL.canParse(row.image)) {
-    const img = new URL(row.image)
-    if (
-      img.protocol === 'https:' &&
-      !img.port &&
-      !img.username &&
-      !img.password &&
-      (site === 'instagram'
-        ? /\.(?:cdninstagram\.com|fbcdn\.net)$/.test(img.hostname)
-        : img.hostname === 'pbs.twimg.com' && img.pathname.startsWith('/media/'))
-    )
-      item.image = img.href
+  item.image = media(row.image, site)
+  item.avatar = media(row.avatar, site, true)
+  item.stamp = clean(row.stamp, 22)
+  item.reel = row.reel === true
+  const count = (value: unknown) => {
+    const number = clean(value, 20)
+    return /^[\d.,]+(?:\s?[KMB]| mil)?$/i.test(number) ? number : undefined
   }
+  item.likes = count(row.likes)
+  item.replies = count(row.replies)
   return item
 }
 
@@ -60,19 +75,49 @@ export function parseSnapshot(text: string) {
     if (count) feed.sources[site] = { status: 'ready', count }
   }
   feed.library = toLibrary(rows)
-  if (Array.isArray(input.whatsapp)) {
-    for (const data of input.whatsapp.slice(0, 100)) {
+  for (const site of ['whatsapp', 'instagram', 'x'] as const) {
+    const batch = site === 'whatsapp' ? input.whatsapp : input[site + 'Chats']
+    if (!Array.isArray(batch)) continue
+    const before = inbox.chats.length
+    for (const data of batch.slice(0, 100)) {
       const name = clean(data?.name, 512)
       if (!name) continue
       const row: ChatRow = {
+        site,
         name,
+        avatar:
+          site === 'whatsapp'
+            ? typeof data.avatar === 'string' &&
+              /^https:\/\/[\w.-]+\.cdn\.whatsapp\.net\//.test(data.avatar)
+              ? data.avatar
+              : undefined
+            : media(data.avatar, site, true),
+        path:
+          site === 'x' && typeof data.path === 'string' && /^\/i\/chat\/[\w:-]+\/?$/.test(data.path)
+            ? data.path
+            : undefined,
         preview: clean(data.preview, 240).split('\n')[0],
         time: clean(data.time, 30),
         unread: data.unread === true,
       }
+      if (Array.isArray(data.messages))
+        row.messages = data.messages.slice(-100).flatMap((m: Record<string, unknown>) => {
+          const text = clean(m?.text, 10000)
+          return text
+            ? [
+                {
+                  text,
+                  outgoing: m.outgoing === true,
+                  time: clean(m.time, 64),
+                  author: clean(m.author, 160),
+                },
+              ]
+            : []
+        })
       inbox.chats.push(row)
     }
-    if (inbox.chats.length) inbox.sources.whatsapp = { status: 'ready', count: inbox.chats.length }
+    const count = inbox.chats.length - before
+    if (count) inbox.sources[site] = { status: 'ready', count }
   }
   if (!feed.library.entries.length && !inbox.chats.length) throw Error('No supported rows')
   return { feed, inbox }

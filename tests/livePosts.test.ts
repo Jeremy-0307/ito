@@ -53,6 +53,7 @@ test('Instagram reads the inner caption without the handle, more button or profi
       title: 'Árboles y luz',
       author: '@author.one',
       date: '2026-04-03',
+      stamp: '1h',
       image: 'https://a.cdninstagram.com/post',
     },
   ])
@@ -92,6 +93,7 @@ test('X reads language-tagged content under a link role without a timestamp or t
       url: 'https://x.com/author/status/1234567890123456789',
       title: 'こんにちは',
       author: '@author',
+      avatar: 'https://pbs.twimg.com/profile_images/author',
       image: 'https://pbs.twimg.com/media/item?name=large',
     },
   ])
@@ -152,4 +154,19 @@ test('the limit counts distinct rendered posts in document order', () => {
   assert.equal(posts.length, 50)
   assert.equal(posts[0].url, 'https://x.com/author/status/1')
   assert.equal(posts[49].url, 'https://x.com/author/status/50')
+})
+
+test('X uses individual reply and like buttons inside the aggregate engagement label', () => {
+  const [post] = read(
+    'https://x.com/home',
+    `<article><a href="/author/status/1">3m</a>
+  <div role="group" aria-label="2 replies, 6 reposts, 10 likes">
+   <button aria-label="2 replies. Reply">2</button>
+   <button aria-label="6 reposts. Repost">6</button>
+   <button aria-label="10 likes. Like">10</button>
+  </div></article>`,
+  )
+  assert.equal(post.stamp, '3m')
+  assert.equal(post.likes, '10')
+  assert.equal(post.replies, '2')
 })

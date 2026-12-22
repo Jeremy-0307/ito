@@ -1,5 +1,12 @@
 import { readLivePosts } from './livePosts.ts'
 import { readLiveChats, showChat } from './liveChats.ts'
+import {
+  directList,
+  selectedThread,
+  type ChatSite,
+  type ChatTarget,
+  type ChatRow,
+} from './direct.ts'
 import type { Entry, Library } from './data.ts'
 
 export const addresses = {
@@ -8,9 +15,15 @@ export const addresses = {
   youtube: 'https://www.youtube.com/playlist?list=WL',
   whatsapp: 'https://web.whatsapp.com/',
 }
+export const inboxes = {
+  whatsapp: addresses.whatsapp,
+  instagram: 'https://www.instagram.com/direct/inbox/',
+  x: 'https://x.com/i/chat',
+}
+export const messengers = ['whatsapp', 'instagram', 'x'] as const
 export type Platform = keyof typeof addresses
 export const timelines = ['instagram', 'x', 'youtube'] as const
-export type ChatRow = ReturnType<typeof readLiveChats>[number]
+export type { ChatRow }
 type LivePost = ReturnType<typeof readLivePosts>[number]
 export type SourceState = {
   tab?: number
@@ -22,20 +35,25 @@ export type LiveState = {
   library: Library
   chats: ChatRow[]
   checked: number
+  version?: number
 }
 
-export function matches(site: Platform, input: string) {
+export function matches(site: Platform, input: string, inbox = false) {
   if (!URL.canParse(input)) return false
   const page = new URL(input)
   if (page.username || page.password || page.origin !== new URL(addresses[site]).origin)
     return false
+  if (inbox) {
+    if (site === 'instagram') return /^\/direct\/(?:inbox|t\/[\w-]+)\/?$/.test(page.pathname)
+    if (site === 'x') return /^\/i\/chat(?:\/[\w:-]+)?\/?$/.test(page.pathname)
+    return site === 'whatsapp' && page.pathname === '/'
+  }
   if (site === 'youtube')
     return page.pathname === '/playlist' && page.searchParams.get('list') === 'WL'
   if (site === 'x') return page.pathname === '/' || page.pathname === '/home'
   return page.pathname === '/'
 }
-
-async function findTab(site: Platform, windowId?: number) {
+async function findTab(site: Platform, windowId?: number, inbox = false) {
   const tabs = await chrome.tabs.query({
     url: new URL(addresses[site]).origin + '/*',
     ...(windowId !== undefined ? { windowId } : {}),
@@ -46,51 +64,93 @@ async function findTab(site: Platform, windowId?: number) {
         (windowId === undefined || t.windowId === windowId) &&
         t.url &&
         !t.incognito &&
-        matches(site, t.url),
+        matches(site, t.url, inbox),
     )
     .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0]
 }
-
+// A single explicit click can prepare the missing source tabs without
+// taking focus away from Ito or navigating the user's current pages.
+export async function prepare(inbox: boolean, windowId: number) {
+  const sites = inbox ? messengers : timelines
+  for (const site of sites) {
+    if (await findTab(site, windowId, inbox)) continue
+    const url = inbox ? inboxes[site as ChatSite] : addresses[site]
+    await chrome.tabs.create({ url, windowId, active: false })
+  }
+  return true
+}
 async function focus(tab: chrome.tabs.Tab) {
   await chrome.tabs.update(tab.id!, { active: true })
   await chrome.windows.update(tab.windowId, { focused: true })
 }
-
-export async function openSource(
-  site: Platform,
-  chat?: { name: string; tab: number },
-  windowId?: number,
-) {
-  if (chat && site !== 'whatsapp') return false
-  const selected = chat
-    ? await chrome.tabs.get(chat.tab).catch(() => undefined)
-    : await findTab(site, windowId)
+async function checkedTab(site: ChatSite, chat: ChatTarget, windowId?: number) {
+  const tab = await chrome.tabs.get(chat.tab).catch(() => undefined)
   if (
-    !selected?.url ||
-    selected.incognito ||
-    (windowId !== undefined && selected.windowId !== windowId) ||
-    !matches(site, selected.url)
-  ) {
-    if (chat) return false
-    await chrome.tabs.create({
-      url: addresses[site],
-      ...(windowId !== undefined ? { windowId } : {}),
-    })
-    return true
-  }
-  let opened = true
-  if (chat && site === 'whatsapp') {
-    const [response] = await chrome.scripting.executeScript({
-      target: { tabId: selected.id! },
+    !tab?.url ||
+    tab.incognito ||
+    tab.discarded ||
+    (windowId !== undefined && tab.windowId !== windowId) ||
+    !matches(site, tab.url, true)
+  )
+    return
+  return tab
+}
+async function selectChat(site: ChatSite, chat: ChatTarget) {
+  const target = { tabId: chat.tab }
+  if (site === 'whatsapp') {
+    const [answer] = await chrome.scripting.executeScript({
+      target,
       func: showChat,
       args: [chat.name],
     })
-    opened = !!response?.result
+    return !!answer?.result
   }
-  await focus(selected)
-  return opened
+  const [answer] = await chrome.scripting.executeScript({
+    target,
+    func: directList,
+    args: [site, { name: chat.name, path: chat.path }],
+  })
+  return !!answer?.result?.opened
 }
-
+export async function thread(site: ChatSite, chat: ChatTarget, windowId: number, select: boolean) {
+  if (!(await checkedTab(site, chat, windowId))) return null
+  if (select && !(await selectChat(site, chat))) return null
+  // Rendering or navigating a DM can take more than one browser frame.
+  for (let n = 0; n < (select ? 9 : 1); n++) {
+    if (select) await new Promise((resolve) => setTimeout(resolve, n ? 400 : 250))
+    if (!(await checkedTab(site, chat, windowId))) return null
+    const [reply] = await chrome.scripting.executeScript({
+      target: { tabId: chat.tab },
+      func: selectedThread,
+      args: [site, { name: chat.name, path: chat.path }],
+    })
+    if (reply?.result?.length || n === 8 || !select) return reply?.result ?? null
+  }
+  return null
+}
+export async function openSource(
+  site: Platform,
+  chat?: ChatTarget,
+  windowId?: number,
+  inbox = site === 'whatsapp',
+) {
+  if (inbox && site === 'youtube') return false
+  if (chat) {
+    if (!inbox || site === 'youtube') return false
+    const tab = await checkedTab(site, chat, windowId)
+    if (!tab || !(await selectChat(site, chat))) return false
+    await focus(tab)
+    return true
+  }
+  const tab = await findTab(site, windowId, inbox)
+  if (tab) await focus(tab)
+  else
+    await chrome.tabs.create({
+      url: inbox ? inboxes[site as ChatSite] : addresses[site],
+      ...(windowId !== undefined ? { windowId } : {}),
+    })
+  return true
+}
 export function toLibrary(posts: LivePost[]): Library {
   const entries = new Map<string, Entry>()
   const names = new Map<string, string>()
@@ -107,44 +167,46 @@ export function toLibrary(posts: LivePost[]): Library {
   }
 }
 
-// A site can close or navigate during a scan. Never keep its stale data on failure.
-async function scan(site: Platform, state: LiveState, windowId?: number) {
+async function scan(site: Platform, inbox: boolean, windowId?: number) {
   const source: SourceState = { status: 'closed', count: 0 }
-  state.sources[site] = source
+  let posts: LivePost[] = []
+  let chats: ChatRow[] = []
   try {
-    const tab = await findTab(site, windowId)
-    if (tab?.id === undefined) return []
-    source.tab = tab.id
-    if (tab.discarded) {
-      source.status = 'unavailable'
-      return []
+    const tab = await findTab(site, windowId, inbox)
+    if (tab?.id !== undefined) {
+      source.tab = tab.id
+      if (tab.discarded) throw Error('Discarded tab')
+      const target = { tabId: tab.id }
+      if (site === 'whatsapp') {
+        const [reply] = await chrome.scripting.executeScript({ target, func: readLiveChats })
+        chats = (reply?.result ?? []).map((row) => ({ ...row, site }))
+      } else if (inbox && site !== 'youtube') {
+        const [reply] = await chrome.scripting.executeScript({
+          target,
+          func: directList,
+          args: [site],
+        })
+        chats = (reply?.result?.rows ?? []).map((row) => ({ ...row, site }))
+      } else {
+        const [reply] = await chrome.scripting.executeScript({ target, func: readLivePosts })
+        posts = (reply?.result ?? []).filter((p) => p.source === site)
+      }
+      source.count = inbox ? chats.length : posts.length
+      source.status = source.count ? 'ready' : 'empty'
     }
-    const target = { tabId: tab.id }
-    let posts: LivePost[] = []
-    if (site === 'whatsapp') {
-      const [answer] = await chrome.scripting.executeScript({ target, func: readLiveChats })
-      state.chats = answer?.result ?? []
-      source.count = state.chats.length
-    } else {
-      const [answer] = await chrome.scripting.executeScript({ target, func: readLivePosts })
-      posts = (answer?.result ?? []).filter((p) => p.source === site)
-      source.count = posts.length
-    }
-    source.status = source.count ? 'ready' : 'empty'
-    return posts
   } catch {
     source.status = 'unavailable'
-    return []
   }
+  return { site, source, posts, chats }
 }
-
 export async function collect(inbox: boolean, windowId?: number): Promise<LiveState> {
-  const state: LiveState = { sources: {}, library: toLibrary([]), chats: [], checked: 0 }
-  if (inbox) await scan('whatsapp', state, windowId)
-  else
-    state.library = toLibrary(
-      (await Promise.all(timelines.map((site) => scan(site, state, windowId)))).flat(),
-    )
-  state.checked = Date.now()
-  return state
+  const sites = inbox ? messengers : timelines
+  const rows = await Promise.all(sites.map((s) => scan(s, inbox, windowId)))
+  return {
+    version: 4,
+    checked: Date.now(),
+    library: toLibrary(rows.flatMap((r) => r.posts)),
+    chats: rows.flatMap((r) => r.chats),
+    sources: Object.fromEntries(rows.map((r) => [r.site, r.source])),
+  }
 }

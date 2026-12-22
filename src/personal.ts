@@ -1,3 +1,4 @@
+import type { ChatSite, ChatTarget, Line } from './direct'
 import { connectorId } from './connectorId'
 import type { LiveState, Platform } from './live'
 
@@ -17,5 +18,11 @@ function requestConnector<T>(request: object): Promise<T> {
 }
 
 export const scanLocal = (inbox: boolean) => requestConnector<LiveState>({ action: 'read', inbox })
-export const openLocal = (site: Platform, chat?: { name: string; tab: number }) =>
+export const openLocal = (site: Platform, chat?: ChatTarget) =>
   requestConnector<boolean>({ action: 'open', site, chat })
+
+export const readThread = (site: ChatSite, chat: ChatTarget, select: boolean) =>
+  requestConnector<Line[] | null>({ action: select ? 'thread' : 'refresh-thread', site, chat })
+
+export const prepareLocal = (inbox: boolean) =>
+  requestConnector<boolean>({ action: 'prepare', inbox })

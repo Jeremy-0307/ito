@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
-import { Balance, SourceFilter, Original, EntryActions } from './Feed'
+import { Balance, SourceFilter, Original, EntryActions, postTitle } from './Feed'
 import { LiveSources, Shortcuts } from './LivePanel'
 import { Action, Photo, Brand } from './ui'
 import { empty, link, merge, parseChat, parseLibrary, type Entry } from './data'
@@ -124,8 +124,8 @@ function Details({ item }: { item: Entry }) {
           {item.author || channels.get(item.channel || '')} {item.date}
         </small>
       </div>
-      <h2>{item.title}</h2>
-      <Photo item={item} />
+      <h2>{postTitle(item)}</h2>
+      <Photo item={item} large />
       {item.description && <p>{item.description}</p>}
       {item.tags?.length ? <small>{item.tags.join(' · ')}</small> : null}
       {item.restricted && <p>Access to this video may be limited.</p>}
@@ -159,6 +159,7 @@ function Snapshot() {
           event.currentTarget.reset()
           open(null)
           location.hash = 'feed'
+          document.querySelector('main')?.scrollTo(0, 0)
         } catch {
           report(true)
         }
@@ -205,6 +206,12 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
         <Action extra="close" label="Close" onClick={() => open(null)}>
           <X />
         </Action>
+        {sheet === 'accounts' && (
+          <>
+            <h2>Accounts</h2>
+            <LiveSources inbox={live?.inbox} settings />
+          </>
+        )}
         {sheet === 'settings' && (
           <>
             <h2>Settings</h2>
@@ -225,7 +232,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
             <small>
               Loading thumbnails shares displayed video IDs with YouTube’s image servers.
             </small>
-            {live ? <LiveSources inbox={!!live.state?.sources.whatsapp} settings /> : <Shortcuts />}
+            {live ? <LiveSources inbox={live.inbox} settings /> : <Shortcuts />}
             <button className="pick" onClick={() => open('import')}>
               Import library
             </button>
@@ -246,7 +253,7 @@ export function Sheets({ sheet }: { sheet: Sheet }) {
             <h2>Clear local data?</h2>
             <p>
               {live?.personal
-                ? 'Remove all imports, bookmarks and preferences from Ito? Your source tabs stay signed in.'
+                ? 'Remove all imports, linked accounts, bookmarks and preferences from Ito? Your source tabs stay signed in.'
                 : 'This removes all imports, bookmarks, and preferences from this browser. Original files stay unchanged.'}
             </p>
             <div className="row">

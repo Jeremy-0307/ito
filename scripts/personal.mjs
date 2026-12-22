@@ -21,7 +21,7 @@ try {
       headers: {
         'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy':
-          "default-src 'self'; img-src 'self' https://i.ytimg.com https://pbs.twimg.com https://*.cdninstagram.com https://*.fbcdn.net; connect-src 'none'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; base-uri 'none'",
+          "default-src 'self'; img-src 'self' https://i.ytimg.com https://pbs.twimg.com https://*.cdninstagram.com https://*.fbcdn.net https://*.cdn.whatsapp.net; connect-src 'none'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; base-uri 'none'",
       },
     },
   })

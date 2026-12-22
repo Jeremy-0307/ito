@@ -1,11 +1,11 @@
-import { addresses, collect, openSource, type Platform } from './live.ts'
+import { addresses, collect, openSource, thread, prepare, type Platform } from './live.ts'
 
 const home = 'http://127.0.0.1:4197/'
 type Command = {
   action?: unknown
   site?: unknown
   inbox?: unknown
-  chat?: { name?: unknown; tab?: unknown }
+  chat?: { name?: unknown; tab?: unknown; path?: unknown }
 }
 
 async function dispatch(request: Command, sender: chrome.runtime.MessageSender) {
@@ -30,20 +30,23 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
     throw Error('Wrong origin')
 
   const inbox = url.hash === '#messages'
+  if (request.action === 'prepare' && request.inbox === inbox) return prepare(inbox, tab.windowId)
   if (request.action === 'read' && request.inbox === inbox) return collect(inbox, tab.windowId)
 
   if (
-    request.action !== 'open' ||
+    !['open', 'thread', 'refresh-thread'].includes(String(request.action)) ||
     typeof request.site !== 'string' ||
     !Object.hasOwn(addresses, request.site)
   )
     throw Error('Invalid command')
   const site = request.site as Platform
-  if ((site === 'whatsapp') !== inbox) throw Error('Invalid page')
+  if (inbox ? site === 'youtube' : site === 'whatsapp') throw Error('Invalid page')
   if (request.chat !== undefined) {
-    const { name, tab: source } = request.chat
+    const { name, tab: source, path } = request.chat
     if (
       !inbox ||
+      site === 'youtube' ||
+      (site === 'x' && (typeof path !== 'string' || !/^\/i\/chat\/[\w:-]+\/?$/.test(path))) ||
       typeof name !== 'string' ||
       !name.trim() ||
       name.length > 512 ||
@@ -51,9 +54,17 @@ async function dispatch(request: Command, sender: chrome.runtime.MessageSender) 
       !Number.isInteger(source)
     )
       throw Error('Invalid conversation')
-    return openSource('whatsapp', { name, tab: source }, tab.windowId)
+    const target = {
+      name,
+      tab: source,
+      ...(site === 'x' && typeof path === 'string' ? { path } : {}),
+    }
+    if (request.action === 'thread' || request.action === 'refresh-thread')
+      return thread(site, target, tab.windowId, request.action === 'thread')
+    return openSource(site, target, tab.windowId, true)
   }
-  return openSource(site, undefined, tab.windowId)
+  if (request.action !== 'open') throw Error('Missing conversation')
+  return openSource(site, undefined, tab.windowId, inbox)
 }
 
 chrome.runtime.onMessageExternal.addListener((request, sender, respond) => {

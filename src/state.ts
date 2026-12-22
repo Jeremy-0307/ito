@@ -1,3 +1,4 @@
+import type { Group, Person } from './people'
 import type { useLive } from './useLive'
 import { createContext, useContext } from 'react'
 import { createStore, get, set } from 'idb-keyval'
@@ -5,6 +6,7 @@ import { defaultWeights, sources, type Source, type Weights } from './balance'
 import { empty, type Library, type Entry } from './data'
 
 export type Preferences = {
+  groups: Group[]
   light: boolean
   thumbnails: boolean
   weights: Weights
@@ -14,6 +16,8 @@ export type Preferences = {
   viewed: string[]
 }
 export const initial: Preferences = {
+  groups: [],
+  kept: [],
   light: false,
   thumbnails: false,
   weights: defaultWeights,
@@ -27,9 +31,20 @@ export const readLibrary = async () => (await get<Library>('content', store)) ||
 export const writeLibrary = (library: Library) => set('content', library, store)
 
 export type Sheet =
-  'settings' | 'import' | 'link' | 'filter' | 'balance' | 'snapshot' | 'clear' | 'chat' | Entry
-export type Person = { id: string; name: string; items: Entry[] }
+  | 'accounts'
+  | 'settings'
+  | 'import'
+  | 'link'
+  | 'filter'
+  | 'balance'
+  | 'snapshot'
+  | 'clear'
+  | 'chat'
+  | Entry
+
 type AppContext = {
+  chatId: string
+  selectChat: (id: string) => void
   live?: ReturnType<typeof useLive>
   library: Library
   stored: Library

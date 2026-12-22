@@ -22,9 +22,11 @@ export function Brand({ source }: { source: Source | 'whatsapp' }) {
     </span>
   )
 }
-export function Avatar({ name }: { name: string }) {
+export function Avatar({ name, src }: { name: string; src?: string }) {
+  const [broken, fail] = useState('')
   const initials = name
     .trim()
+    .replace(/^@/, '')
     .split(/\s+/)
     .slice(0, 2)
     .map((word) => Array.from(word)[0])
@@ -32,13 +34,24 @@ export function Avatar({ name }: { name: string }) {
     .toUpperCase()
   return (
     <span className="avatar" aria-hidden>
-      {initials}
+      {src && broken !== src ? (
+        <img
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          alt=""
+          src={src}
+          onError={() => fail(src)}
+        />
+      ) : (
+        initials
+      )}
     </span>
   )
 }
-export function Photo({ item }: { item: Entry }) {
+export function Photo({ item, large = false }: { item: Entry; large?: boolean }) {
   const { prefs, live } = useApp()
   const [failed, setFailed] = useState(false)
+  const [fallback, useStandard] = useState(false)
   if (failed || item.restricted) return null
   if (live && item.image)
     return (
@@ -59,8 +72,15 @@ export function Photo({ item }: { item: Entry }) {
         alt=""
         loading="lazy"
         referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        src={'https://i.ytimg.com/vi/' + item.video + '/hqdefault.jpg'}
+        onError={() => (large && !fallback ? useStandard(true) : setFailed(true))}
+        onLoad={(e) => {
+          if (large && !fallback && e.currentTarget.naturalWidth <= 120) useStandard(true)
+        }}
+        src={
+          'https://i.ytimg.com/vi/' +
+          item.video +
+          (large && !fallback ? '/maxresdefault.jpg' : '/hqdefault.jpg')
+        }
       />
       {item.duration && <small>{clock(item.duration)}</small>}
     </span>

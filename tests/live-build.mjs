@@ -41,18 +41,43 @@ const source = [
   ),
 ]
 const wa = source[3]
-wa.HTMLElement.prototype.getBoundingClientRect = () => new wa.DOMRect(0, 0, 100, 10)
+wa.document.body.insertAdjacentHTML(
+  'beforeend',
+  '<div id="main"><div data-testid="conversation-info-header-chat-title-name">Contact</div><div data-testid="conversation-panel-messages"><div role="row"><div data-pre-plain-text="[10:45] Contact: "><span data-testid="selectable-text">WA body</span></div></div></div></div>',
+)
+source.push(
+  page(
+    'https://www.instagram.com/direct/t/234/',
+    '<main><div role="button" tabindex="0"><img><span dir="auto">IG</span><span dir="auto">Instagram preview</span><span dir="auto">5m</span></div><h2>IG</h2><div role="group"><div role="article"><div dir="auto">IG body</div></div></div></main>',
+  ),
+)
+source.push(
+  page(
+    'https://x.com/i/chat/111-222',
+    '<main><div role="listbox"><div><a role="option" href="/i/chat/111-222"></a><div>Contact</div><div>10m</div><div>X preview</div></div></div><div role="log"><div data-testid="message-abc"><span>Contact</span><span>11:10</span><div data-testid="message-text-abc">X body</div></div></div></main>',
+  ),
+)
+for (const tab of source.slice(4)) {
+  tab.HTMLElement.prototype.getBoundingClientRect = () => new tab.DOMRect(10, 10, 180, 72)
+  tab.HTMLElement.prototype.checkVisibility = () => true
+}
+
+wa.HTMLElement.prototype.getBoundingClientRect = () => new wa.DOMRect(0, 0, 100, 72)
 wa.HTMLElement.prototype.checkVisibility = () => true
 const calls = []
 const tabs = source.map((win, id) => ({ url: win.location.href, id, windowId: 11 }))
 const api = {
-  tabs: { query: async ({ url }) => tabs.filter((t) => t.url.startsWith(url.slice(0, -1))) },
+  tabs: {
+    get: async (id) => tabs[id],
+    query: async ({ url }) => tabs.filter((t) => t.url.startsWith(url.slice(0, -1))),
+  },
   scripting: {
-    executeScript: async ({ target: { tabId }, func }) => {
+    executeScript: async ({ target: { tabId }, func, args = [] }) => {
       calls.push(tabId)
       const window = source[tabId]
       const { document, location, HTMLElement } = window
-      const result = new Script('(' + func.toString() + ')()').runInNewContext({
+      const result = new Script('(' + func.toString() + ')(...args)').runInNewContext({
+        args,
         window,
         document,
         location,
@@ -96,7 +121,7 @@ api.runtime = {
   },
 }
 const code = readFileSync('dist-live/' + manifest.background.service_worker, 'utf8')
-new Script(code).runInNewContext({ chrome: api, URL, URLSearchParams })
+new Script(code).runInNewContext({ chrome: api, URL, URLSearchParams, setTimeout })
 const sender = () => ({
   tab: { windowId: 11, active: true, incognito: false },
   origin: app.location.origin,
@@ -166,7 +191,33 @@ try {
     () => document.querySelector('.live-inbox .contact')?.textContent.includes('Private'),
     'show chat',
   )
-  assert.equal(calls.at(-1), 3)
+  assert.deepEqual(calls.slice(-3), [3, 4, 5])
+  const rows = () => [...document.querySelectorAll('.live-inbox .contact')]
+
+  assert.equal(rows().length, 3)
+  for (const [idx, body] of ['WA body', 'IG body', 'X body'].entries()) {
+    rows()[idx].click()
+    await wait(() => document.querySelector('.bubble p')?.textContent === body, 'select ' + body)
+    assert.equal(document.querySelectorAll('.bubble').length, 1)
+    assert.equal(app.localStorage.getItem('ito.prefs.v1').includes(body), false)
+  }
+  document.querySelector('.thread header button[aria-expanded]').click()
+  await wait(() => document.querySelector('.choices button'), 'display linked profile candidates')
+  document.querySelector('.choices button').click()
+  await wait(
+    () => JSON.parse(app.localStorage.getItem('ito.prefs.v1')).groups[0]?.length === 2,
+    'link contacts',
+  )
+  document.querySelector('.thread header button[aria-expanded]').click()
+  await wait(
+    () => document.querySelector('.account-picker button[aria-label^=Unlink]'),
+    'show unlink action',
+  )
+  document.querySelector('.account-picker button[aria-label^=Unlink]').click()
+  await wait(
+    () => !JSON.parse(app.localStorage.getItem('ito.prefs.v1')).groups.length,
+    'unlink accounts',
+  )
   assert.equal(document.querySelector('article'), null)
   assert.equal(app.localStorage.getItem('ito.prefs.v1').includes('Private'), false)
   app.location.hash = '#saved'

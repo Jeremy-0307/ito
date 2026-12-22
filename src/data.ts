@@ -7,6 +7,11 @@ export type Entry = {
   title: string
   author?: string
   image?: string
+  avatar?: string
+  likes?: string
+  replies?: string
+  stamp?: string
+  reel?: boolean
   video?: string
   channel?: string
   duration?: number

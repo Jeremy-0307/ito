@@ -4,7 +4,10 @@ import {
   Bookmark,
   Check,
   ChevronDown,
-  Copy,
+  Send,
+  Heart,
+  MessageCircle,
+  Play,
   Ellipsis,
   Funnel,
   Import,
@@ -24,7 +27,7 @@ import {
 import { names, normalized, clock, type Entry } from './data'
 import { useApp, toggle } from './state'
 import { bookmarked } from './combined'
-import { LiveEmpty, LiveSources, Shortcuts } from './LivePanel'
+import { LiveEmpty, ConnectionStatus, Shortcuts } from './LivePanel'
 import { Action, Avatar, Brand, Find, Photo } from './ui'
 
 export function Balance() {
@@ -168,6 +171,20 @@ export function Empty({ children }: { children: string }) {
   )
 }
 
+export function postTitle(item: Entry) {
+  if (
+    /^youtube video #/i.test(item.title) ||
+    item.title === item.url ||
+    !item.title.trim() ||
+    /^https?:\/\/(?:www\.)?(?:instagram\.com|x\.com|youtube\.com)\/\S+$/.test(item.title)
+  ) {
+    if (item.reel || item.url.includes('/reel/')) return 'Watch reel'
+    if (item.video) return 'Watch video'
+    return item.image ? 'View photo' : 'View post'
+  }
+  return item.title
+}
+
 export function EntryActions({ item }: { item: Entry }) {
   const { prefs, update, notify, live, stored } = useApp()
   const saved = prefs.saved.includes(item.url)
@@ -184,8 +201,9 @@ export function EntryActions({ item }: { item: Entry }) {
           }
         }}
       >
-        <Copy />
+        <Send />
       </Action>
+      <span className="grow" />
       <Action
         label={saved ? 'Remove bookmark' : 'Bookmark'}
         active={saved}
@@ -195,7 +213,7 @@ export function EntryActions({ item }: { item: Entry }) {
             // Keep bookmarks only by explicit request. Drop temporary image URLs.
             const kept = (prefs.kept || []).filter((e) => e.url !== item.url)
             if (!saved && !stored.entries.some((entry) => entry.url === item.url))
-              kept.unshift({ ...item, image: undefined })
+              kept.unshift({ ...item, image: undefined, avatar: undefined, stamp: undefined })
             update({ saved: savedUrls, kept })
           } else update({ saved: savedUrls })
           notify(saved ? 'Bookmark removed' : 'Bookmarked')
@@ -230,7 +248,7 @@ export function Snippet({ item }: { item: Entry }) {
     <button className="snippet" onClick={() => open(item)}>
       <Photo item={item} />
       <span className="copy">
-        <span>{item.title}</span>
+        <span>{postTitle(item)}</span>
         <small>{channels.get(item.channel || '') || names[item.source]}</small>
       </span>
     </button>
@@ -238,32 +256,37 @@ export function Snippet({ item }: { item: Entry }) {
 }
 
 function Article({ item }: { item: Entry }) {
-  const { channels, prefs, open } = useApp()
+  const { channels, prefs, open, update } = useApp()
   const author = item.author || channels.get(item.channel || '')
+  const name = author || names[item.source]
+  const stamp = item.stamp || item.date
+  const details = [item.duration && clock(item.duration), item.restricted && 'Availability limited']
+    .filter(Boolean)
+    .join(' · ')
   const caption = (
-    <span className="copy">
-      <span className="name">{author || new URL(item.url).hostname}</span>
-      <small>
-        {[
-          item.date,
-          item.duration && clock(item.duration),
-          item.restricted && 'Availability limited',
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </small>
-    </span>
+    <>
+      <Avatar name={name} src={item.avatar} />
+      <span className="copy">
+        <span className="name">
+          {name}
+          {stamp && <small> · {stamp}</small>}
+        </span>
+        {details && <small>{details}</small>}
+      </span>
+    </>
   )
+  const title = postTitle(item)
+  const media = !item.restricted && (item.image || (item.video && prefs.thumbnails))
+  const fallback = title !== item.title
   return (
-    <article>
+    <article className={media ? 'with-media' : 'text-post'}>
       <header className="row">
-        {author && channels.has(item.channel || '') ? (
-          <a className="by" href={'#people/' + encodeURIComponent(item.channel!)}>
-            <Avatar name={author} />
+        {item.channel && channels.has(item.channel) ? (
+          <a className="by" href={'#people/' + encodeURIComponent(item.channel)}>
             {caption}
           </a>
         ) : (
-          caption
+          <span className="by">{caption}</span>
         )}
         <span className="grow" />
         <Brand source={item.source} />
@@ -271,28 +294,41 @@ function Article({ item }: { item: Entry }) {
           <Ellipsis />
         </Action>
       </header>
-      <button className="story" onClick={() => open(item)}>
-        <span>{item.title}</span>
-        <Photo item={item} />
+      <button
+        className="story"
+        aria-label={fallback ? title : undefined}
+        onClick={() => open(item)}
+      >
+        <span className={fallback && media ? 'media-fallback' : undefined}>{title}</span>
+        <Photo item={item} large />
       </button>
-      {(!prefs.thumbnails || !item.video) && item.description && (
-        <p className="description">{item.description}</p>
-      )}
       <footer className="row">
-        <Original item={item} />
-        {prefs.viewed.includes(item.url) && (
-          <small className="seen">
-            <Check size={14} />
-            Opened
-          </small>
+        {item.likes && (
+          <span className="row metric" title="Likes">
+            <Heart />
+            {item.likes}
+          </span>
         )}
-        <span className="grow" />
+        <a
+          className="row metric"
+          onClick={() =>
+            update({ viewed: [item.url, ...prefs.viewed.filter((url) => url !== item.url)] })
+          }
+          href={item.url}
+          target="_blank"
+          rel="noreferrer"
+          title={'Open on ' + names[item.source]}
+          aria-label={'Open on ' + names[item.source]}
+        >
+          {item.video || item.reel ? <Play /> : <MessageCircle />}
+          {item.replies}
+        </a>
+        {prefs.viewed.includes(item.url) && <Check className="seen" />}
         <EntryActions item={item} />
       </footer>
     </article>
   )
 }
-
 export function More({ onClick }: { onClick: () => void }) {
   return (
     <button className="more" onClick={onClick}>
@@ -318,7 +354,8 @@ export function Timeline({ items, compact = false }: { items: Entry[]; compact?:
 function Picks({ recent }: { recent: Entry[] }) {
   const { library } = useApp()
   const [offset, move] = useState(0)
-  const pool = library.entries
+  const pool = library.entries.filter((i) => !i.restricted && postTitle(i) === i.title)
+  if (!recent.length && !pool.length) return null
   if (recent.length)
     return (
       <>
@@ -450,22 +487,21 @@ export function Feed({ page }: { page: string }) {
       <aside className="inspector">
         {home && <Balance />}
         <section>
-          {live && <LiveSources />}
-
-          {!live && page !== 'saved' && <Picks recent={recent} />}
-          <div className="summary">
-            {stored.entries.length.toLocaleString()} links ·{' '}
-            {stored.channels.length.toLocaleString()} channels
-          </div>
-          <button className="quiet" onClick={() => open('import')}>
-            <Import size={15} />
-            Import library
-          </button>
-          {!live && <Shortcuts />}
-          {live && page !== 'saved' && library.entries.length > 0 && (
-            <div className="saved-picks">
-              <Picks recent={recent} />
-            </div>
+          {page !== 'saved' && <Picks recent={recent} />}
+          {live ? (
+            <ConnectionStatus />
+          ) : (
+            <>
+              <div className="summary">
+                {stored.entries.length.toLocaleString()} links ·{' '}
+                {stored.channels.length.toLocaleString()} channels
+              </div>
+              <button className="quiet" onClick={() => open('import')}>
+                <Import />
+                Import library
+              </button>
+              <Shortcuts />
+            </>
           )}
         </section>
       </aside>

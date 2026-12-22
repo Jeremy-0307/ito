@@ -42,6 +42,10 @@ globalThis.chrome = {
   runtime: {
     sendMessage(id, data, respond) {
       calls.push(data)
+      if (data.action === 'thread') {
+        respond({ ok: true, value: [{ text: 'Thread loaded', outgoing: true }] })
+        return
+      }
       if (data.action === 'open') {
         connected = true
         respond({ ok: true, value: true })
@@ -51,6 +55,7 @@ globalThis.chrome = {
       respond({
         ok: true,
         value: {
+          version: 4,
           library: toLibrary(
             !connected || inbox
               ? []
@@ -81,9 +86,11 @@ const text = () => document.body.textContent
 try {
   await import('../dist/' + bundle)
   await wait(
-    () => text().includes('Saved video') && text().includes('Open tab'),
+    () => text().includes('Saved video') && text().includes('Connect accounts'),
     'load saved links',
   )
+  q('.connection-status button').click()
+  await wait(() => text().includes('Open tab'), 'accounts sheet')
   q('button[aria-label="Open Instagram"]').click()
   await wait(() => document.querySelectorAll('article').length === 3, 'mix sources')
   assert.deepEqual(calls.find((c) => c.action === 'open').site, 'instagram')
@@ -95,6 +102,7 @@ try {
   await wait(() => q('.live-inbox .contact')?.textContent.includes('Private'), 'inbox')
   q('.live-inbox .contact').click()
   await wait(() => calls.at(-1).chat?.name === 'Local', 'open the selected chat')
+  await wait(() => q('.bubble.sent')?.textContent.includes('Thread loaded'), 'selected thread')
   assert.equal(q('article'), null)
   Object.defineProperty(document, 'hidden', { configurable: true, value: true })
   document.dispatchEvent(new app.Event('visibilitychange'))

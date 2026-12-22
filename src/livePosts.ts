@@ -7,6 +7,11 @@ export function readLivePosts() {
     author?: string
     date?: string
     image?: string
+    avatar?: string
+    likes?: string
+    replies?: string
+    stamp?: string
+    reel?: boolean
     video?: string
   }
   const posts: Post[] = []
@@ -48,13 +53,18 @@ export function readLivePosts() {
     return posts
   }
 
-  function image(article: HTMLElement) {
+  function image(article: HTMLElement, avatar = false) {
     const elements = article.querySelectorAll<HTMLImageElement | HTMLVideoElement>(
       'img, video[poster]',
     )
     for (const media of elements) {
       if (media.closest('article') !== article || !visible(media)) continue
-      if (instagram && 'naturalWidth' in media && media.naturalWidth < 320) continue
+      if (instagram) {
+        const width =
+          media.getBoundingClientRect().width || ('naturalWidth' in media ? media.naturalWidth : 0)
+        if (avatar ? !width || width > 72 || media.tagName !== 'IMG' : width > 0 && width < 160)
+          continue
+      }
       const src =
         'naturalWidth' in media ? media.currentSrc || media.src : media.getAttribute('poster')
       if (!src || !URL.canParse(src)) continue
@@ -62,7 +72,12 @@ export function readLivePosts() {
       if (url.protocol !== 'https:' || url.username || url.password || url.port) continue
       const allowed = instagram
         ? url.hostname.endsWith('.cdninstagram.com') || url.hostname.endsWith('.fbcdn.net')
-        : url.hostname === 'pbs.twimg.com' && url.pathname.startsWith('/media/')
+        : url.hostname === 'pbs.twimg.com' &&
+          (avatar
+            ? url.pathname.startsWith('/profile_images/')
+            : /^\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(
+                url.pathname,
+              ))
       if (allowed) return url.href
     }
   }
@@ -79,7 +94,13 @@ export function readLivePosts() {
       )
         continue
       const value = text(field)
-      if (value && value !== handle && value !== '@' + handle) return value
+      if (
+        value &&
+        value !== handle &&
+        value !== '@' + handle &&
+        !/^(?:more|más|see translation|ver traducción|follow|seguir|[·…])$/i.test(value)
+      )
+        return value.replace(/…?\s*(?:\nmore|\nmás)$/i, '').trim()
     }
     return ''
   }
@@ -100,6 +121,15 @@ export function readLivePosts() {
     const url = instagram
       ? origin + '/' + type + '/' + id + '/'
       : origin + '/' + handle + '/status/' + id
+    const stamp =
+      text(article.querySelector('time')) ||
+      (!instagram
+        ? text(anchors.find((a) => a.pathname.includes('/status/') && /\d/.test(text(a))))
+        : '')
+    const count = (selector: string) => {
+      const value = text(article.querySelector(selector))
+      if (/^[\d.,]+(?:\s?[KMB]| mil)?$/i.test(value)) return value
+    }
     const date = article.querySelector('time[datetime]')?.getAttribute('datetime')?.slice(0, 10)
     posts.push({
       source: instagram ? 'instagram' : 'x',
@@ -107,6 +137,15 @@ export function readLivePosts() {
       title: caption(article, handle) || url,
       author: handle ? '@' + handle : undefined,
       image: image(article),
+      avatar: image(article, true),
+      stamp: stamp && stamp.length <= 22 ? stamp : undefined,
+      likes: count(
+        '[data-testid=like], [data-testid=unlike], button[aria-label*=" like" i], [role=button][aria-label*=" like" i], [role=button][aria-label*="me gusta" i], a[href$="/liked_by/"] span',
+      ),
+      replies: count(
+        '[data-testid=reply],button[aria-label*=" repl" i], [role=button][aria-label*=" repl" i],[role=button][aria-label*="respuesta" i]',
+      ),
+      reel: (instagram && (type === 'reel' || !!article.querySelector('video'))) || undefined,
       date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined,
     })
     seen.add(id)

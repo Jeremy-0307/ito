@@ -1,21 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Bookmark, House, MessageCircle, Plus, Search, Settings, Users } from 'lucide-react'
-import {
-  App,
-  initial,
-  readLibrary,
-  writeLibrary,
-  type Sheet,
-  type Person,
-  type Preferences,
-} from './state'
+import { App, initial, readLibrary, writeLibrary, type Sheet, type Preferences } from './state'
 import { empty, type Library } from './data'
 import { combinedLibrary } from './combined'
 import { Feed } from './Feed'
 import { Sheets } from './Sheets'
 import { Directory } from './Directory'
-import { LiveInbox } from './LivePanel'
+import { LiveInbox } from './Inbox'
+import { peopleFor } from './people'
 import { useLive } from './useLive'
 import { Action } from './ui'
 import './style.css'
@@ -39,6 +32,7 @@ function getPrefs(): Preferences {
   }
 }
 function Router() {
+  const [chatId, selectChat] = useState('')
   const [route, navigate] = useState(location.hash)
   const [stored, setLibrary] = useState<Library>(empty)
   const [prefs, setPrefs] = useState(getPrefs)
@@ -54,6 +48,7 @@ function Router() {
       .catch(() => notify('Browser storage unavailable. Allow site data and reload.'))
     const onHash = () => {
       open(null)
+      if (location.hash !== '#messages') selectChat('')
       navigate(location.hash)
     }
     window.addEventListener('hashchange', onHash)
@@ -76,7 +71,7 @@ function Router() {
   const page = pages.find(([name]) => name === path)?.[0] || 'feed'
   const inbox = page === 'messages' && id !== 'archive'
   const live = useLive(inbox)
-  const fresh = live?.state?.library
+  const fresh = live?.feed ?? live?.state?.library
   const library = useMemo(() => combinedLibrary(stored, fresh), [stored, fresh])
   let selected = ''
   try {
@@ -85,15 +80,10 @@ function Router() {
     /* Ignore invalid URL escapes. */
   }
   const channels = useMemo(() => new Map(library.channels.map((c) => [c.id, c.name])), [library])
-  const people = useMemo(() => {
-    const index = new Map<string, Person>()
-    for (const { id, name } of library.channels) index.set(id, { id, name, items: [] })
-    for (const entry of library.entries)
-      if (entry.channel) index.get(entry.channel)?.items.push(entry)
-    return [...index.values()].sort(
-      (a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name),
-    )
-  }, [library])
+  const people = useMemo(
+    () => peopleFor(library, prefs.groups, live?.contacts ?? []),
+    [library, prefs.groups, live?.contacts],
+  )
   async function commit(data: Library) {
     await writeLibrary(data)
     setLibrary(data)
@@ -103,7 +93,20 @@ function Router() {
   }
   return (
     <App.Provider
-      value={{ live, library, stored, channels, people, prefs, update, open, notify, commit }}
+      value={{
+        chatId,
+        selectChat,
+        live,
+        library,
+        stored,
+        channels,
+        people,
+        prefs,
+        update,
+        open,
+        notify,
+        commit,
+      }}
     >
       <div className="shell">
         <nav aria-label="Ito">

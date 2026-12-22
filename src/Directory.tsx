@@ -1,13 +1,22 @@
 import { useState } from 'react'
-import { ArrowLeft, ArrowUpRight, Import } from 'lucide-react'
-import { Action, Avatar, Find } from './ui'
+import { ArrowLeft, ArrowUpRight, Import, MessageCircle } from 'lucide-react'
+import { profileLink } from './people'
+import { LinkAccounts } from './LinkAccounts'
+import { Action, Avatar, Find, Brand, Photo } from './ui'
 import { normalized } from './data'
 import { useApp } from './state'
 import { LiveEmpty } from './LivePanel'
 import { Empty, More, Timeline } from './Feed'
 
 export function Directory({ messages, selected }: { messages: boolean; selected: string }) {
-  const { live, library, people, open } = useApp()
+  const { live, library, people, open, selectChat, prefs } = useApp()
+  const [contact, setContact] = useState('')
+  // Keep contact names and conversation paths out of browser history.
+  function profileRoute(id: string) {
+    return '#' + section + '/' + (id.startsWith('dm/') ? 'contact' : encodeURIComponent(id))
+  }
+  const chosen = selected === 'contact' ? contact : selected
+  const [linksOnly, setLinksOnly] = useState(false)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(50)
   const [filter, setFilter] = useState('')
@@ -17,22 +26,32 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
   const directory = messages
     ? chats.map((c, index) => ({
         name: c.name,
+        person: undefined,
         id: String(index),
         info: c.messages.length.toLocaleString() + ' messages',
       }))
-    : people.map((c) => ({
-        name: c.name,
-        id: c.id,
-        info: live
-          ? c.items.length + (c.items.length === 1 ? ' post' : ' posts')
-          : c.items.length + ' saved',
-      }))
-  const rows = directory.filter((c) => normalized(c.name).includes(normalized(query)))
-  const current = rows.find((c) => c.id === selected) || rows[0]
+    : people
+        .filter((c) => c.accounts.some((a) => normalized(a.name).includes(normalized(query))))
+        .map((c) => ({
+          name: c.name,
+          id: c.id,
+          person: c,
+          info: live
+            ? c.items.length + (c.items.length === 1 ? ' post' : ' posts')
+            : c.items.length + ' saved',
+        }))
+  const rows = directory.filter((c) => !messages || normalized(c.name).includes(normalized(query)))
+  const current =
+    rows.find((c) => c.id === chosen || c.person?.accounts.some((a) => a.id === chosen)) || rows[0]
   const person = messages ? undefined : people.find((c) => c.id === current?.id)
+  const chatAccounts = person?.accounts.filter((a) => a.dm) ?? []
+  const photos =
+    person?.items
+      .filter((i) => i.image || (i.video && prefs.thumbnails && !i.restricted))
+      .slice(0, 4) ?? []
   const chat = messages ? chats[Number(current?.id)] : undefined
-  if (live && !messages && !directory.length) return <LiveEmpty />
-  if (!directory.length)
+  if (live && !messages && !people.length) return <LiveEmpty />
+  if (messages ? !directory.length : !people.length)
     return messages ? (
       <div className="welcome">
         <a className="primary" href="https://web.whatsapp.com/" target="_blank" rel="noreferrer">
@@ -82,17 +101,24 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
           <a
             key={row.id}
             className="contact"
-            href={'#' + section + '/' + encodeURIComponent(row.id)}
+            href={profileRoute(row.id)}
             aria-current={current?.id === row.id ? 'true' : undefined}
             onClick={() => {
+              setContact(row.id)
               setFilter('')
               setHistory(80)
+              setLinksOnly(false)
             }}
           >
-            <Avatar name={row.name} />
+            <Avatar name={row.name} src={row.person?.avatar} />
             <span className="copy">
               <span className="name">{row.name}</span>
-              <small>{row.info}</small>
+              <small className="row">
+                {'person' in row
+                  ? row.person?.accounts.map((a) => <Brand key={a.id} source={a.site} />)
+                  : null}
+                {row.info}
+              </small>
             </span>
           </a>
         ))}
@@ -106,25 +132,96 @@ export function Directory({ messages, selected }: { messages: boolean; selected:
         </a>
         {current && (
           <div className="row profile">
-            <Avatar name={current.name} />
-            <h1>{current.name}</h1>
-            {person && /^UC[\w-]{22}$/.test(person.id) && (
-              <a
-                className="quiet"
-                href={'https://www.youtube.com/channel/' + person.id}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Open channel"
+            <Avatar name={current.name} src={person?.avatar} />
+            <div className="copy grow">
+              <h1>{current.name}</h1>
+              <div className="row badges">
+                {person?.accounts
+                  .filter((a) => !a.dm)
+                  .map((a) =>
+                    profileLink(a) ? (
+                      <a
+                        key={a.id}
+                        href={profileLink(a)}
+                        title={a.name}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Brand source={a.site} />
+                      </a>
+                    ) : (
+                      <Brand key={a.id} source={a.site} />
+                    ),
+                  )}
+              </div>
+            </div>
+            {chatAccounts.map((a) => (
+              <button
+                className="primary"
+                key={a.id}
+                onClick={() => {
+                  selectChat(a.id)
+                  location.hash = 'messages'
+                }}
               >
-                <ArrowUpRight />
-              </a>
+                <MessageCircle />
+                Message <Brand source={a.site} />
+              </button>
+            ))}
+            {person && (
+              <LinkAccounts
+                person={person}
+                onChange={(id) => {
+                  setQuery('')
+                  setContact(id)
+                  location.hash = profileRoute(id)
+                }}
+              />
             )}
           </div>
         )}
         {person && (
           <>
-            {!live && <h2>Saved videos</h2>}
-            <Timeline items={person.items} compact />
+            {!!photos.length && (
+              <div className="gallery">
+                {photos.map((item) => (
+                  <button aria-label="View details" key={item.url} onClick={() => open(item)}>
+                    <Photo item={item} />
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="row tabs">
+              <button aria-pressed={!linksOnly} onClick={() => setLinksOnly(false)}>
+                Activity
+              </button>
+              <button aria-pressed={linksOnly} onClick={() => setLinksOnly(true)}>
+                Accounts
+              </button>
+            </div>
+            {linksOnly ? (
+              person.accounts.map((a) => (
+                <div className="row account-link" key={a.id}>
+                  <Brand source={a.site} />
+                  {a.name}
+                  <span className="grow" />
+                  {profileLink(a) && (
+                    <a
+                      href={profileLink(a)}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label="Open profile"
+                    >
+                      <ArrowUpRight />
+                    </a>
+                  )}
+                </div>
+              ))
+            ) : person.items.length ? (
+              <Timeline items={person.items} compact />
+            ) : (
+              <small>No posts from this contact yet.</small>
+            )}
           </>
         )}
         {chat && (
